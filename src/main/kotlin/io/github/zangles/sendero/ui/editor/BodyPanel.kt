@@ -18,6 +18,7 @@ import io.github.zangles.sendero.SenderoBundle
 import io.github.zangles.sendero.model.BodyType
 import io.github.zangles.sendero.model.KeyValue
 import io.github.zangles.sendero.model.RequestBody
+import io.github.zangles.sendero.ui.withWriteIntent
 import java.awt.BorderLayout
 import java.awt.CardLayout
 import java.awt.FlowLayout
@@ -79,7 +80,7 @@ class BodyPanel(project: Project, private val onChange: () -> Unit) {
         }
         noneButton.isSelected = true
         listOf(noneButton, formButton, rawButton).forEach { it.addActionListener { kindChanged() } }
-        languageCombo.addActionListener { languageChanged() }
+        languageCombo.addActionListener { withWriteIntent { languageChanged() } }
 
         rawEditor.addDocumentListener(object : DocumentListener {
             override fun documentChanged(event: DocumentEvent) = changed()

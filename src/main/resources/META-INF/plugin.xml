@@ -5,7 +5,8 @@
     <description><![CDATA[
         <p>A graphical HTTP client inside the IDE, in the style of Postman or Bruno: a tree of saved
         requests, a URL bar with the method, tabs for params, headers and body, and the response
-        below. Requests are stored as one YAML file each, ready to commit with the project.</p>
+        below. Requests are stored as one YAML file each, in a folder of their own outside your projects,
+        so the requests of one project can be used from any other.</p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
@@ -19,5 +20,9 @@
                     factoryClass="io.github.zangles.sendero.ui.tree.RequestTreeToolWindowFactory"/>
         <fileEditorProvider implementation="io.github.zangles.sendero.ui.editor.RequestFileEditorProvider"/>
         <editorTabTitleProvider implementation="io.github.zangles.sendero.ui.editor.RequestTabTitleProvider"/>
+        <applicationConfigurable parentId="tools"
+                                 id="io.github.zangles.sendero.settings"
+                                 key="settings.title"
+                                 instance="io.github.zangles.sendero.settings.SenderoConfigurable"/>
     </extensions>
 </idea-plugin>

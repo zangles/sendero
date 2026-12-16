@@ -17,11 +17,19 @@ import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.SimpleTextAttributes
-import com.intellij.ui.components.JBPanelWithEmptyText
+
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CustomShortcutSet
+import com.intellij.openapi.project.DumbAwareAction
 import io.github.zangles.sendero.SenderoBundle
+import io.github.zangles.sendero.http.InFlightRequest
+import io.github.zangles.sendero.http.RequestBuildException
+import io.github.zangles.sendero.http.RequestSender
+import io.github.zangles.sendero.http.SenderoHttpService
+import io.github.zangles.sendero.ui.response.ResponsePanel
 import io.github.zangles.sendero.model.KeyValue
 import io.github.zangles.sendero.model.RequestSpec
 import io.github.zangles.sendero.storage.InvalidRequestFileException
@@ -29,13 +37,18 @@ import io.github.zangles.sendero.storage.RequestFiles
 import io.github.zangles.sendero.storage.RequestStore
 import io.github.zangles.sendero.storage.RequestYaml
 import io.github.zangles.sendero.ui.MethodStyle
+import io.github.zangles.sendero.ui.withWriteIntent
 import java.awt.BorderLayout
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
 import java.beans.PropertyChangeListener
+import java.util.concurrent.CancellationException
 import javax.swing.BoxLayout
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JList
 import javax.swing.JPanel
+import javax.swing.KeyStroke
 import javax.swing.Timer
 import javax.swing.event.DocumentEvent as SwingDocumentEvent
 
@@ -60,7 +73,7 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
     private var writingDocument = false
 
     private val saveTimer = Timer(SAVE_DELAY_MS) { requestSave() }.apply { isRepeats = false }
-    private val reloadTimer = Timer(RELOAD_DELAY_MS) { reloadFromDocument() }.apply { isRepeats = false }
+    private val reloadTimer = Timer(RELOAD_DELAY_MS) { withWriteIntent { reloadFromDocument() } }.apply { isRepeats = false }
 
     private val methodCombo = ComboBox(RequestSpec.METHODS.toTypedArray()).apply {
         renderer = object : ColoredListCellRenderer<String>() {
@@ -74,9 +87,11 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
         emptyText.text = SenderoBundle.message("editor.url.empty")
     }
     private val sendButton = JButton(SenderoBundle.message("editor.send")).apply {
-        isEnabled = false
         toolTipText = SenderoBundle.message("editor.send.tooltip")
     }
+
+    /** The request being sent, if any: the Send button cancels it. */
+    private var inFlight: InFlightRequest? = null
 
     private val paramsTable = KeyValueTable(
         SenderoBundle.message("editor.table.param.key"),
@@ -87,6 +102,8 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
         SenderoBundle.message("editor.table.value"),
     ) { formChanged() }
     private val bodyPanel = BodyPanel(project) { formChanged() }
+
+    private val responsePanel = ResponsePanel(project)
 
     private val tabs = JBTabbedPane()
     private val errorBanner = EditorNotificationPanel(EditorNotificationPanel.Status.Error).apply { isVisible = false }
@@ -109,14 +126,20 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
         tabs.addTab(SenderoBundle.message("editor.tab.headers"), headersTable.component)
         tabs.addTab(SenderoBundle.message("editor.tab.body"), bodyPanel.component)
 
-        val responsePanel = JBPanelWithEmptyText().withEmptyText(SenderoBundle.message("editor.response.empty"))
-
         val splitter = OnePixelSplitter(true, "Sendero.RequestResponse.Proportion", 0.55f).apply {
             firstComponent = tabs
-            secondComponent = responsePanel
+            secondComponent = responsePanel.component
         }
         root.add(north, BorderLayout.NORTH)
         root.add(splitter, BorderLayout.CENTER)
+
+        sendButton.addActionListener { withWriteIntent { if (inFlight != null) cancelSend() else send() } }
+        // Ctrl+Enter sends from anywhere in the editor (also from the body's code editor).
+        object : DumbAwareAction() {
+            override fun actionPerformed(e: AnActionEvent) {
+                if (inFlight == null) send()
+            }
+        }.registerCustomShortcutSet(CustomShortcutSet(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.CTRL_DOWN_MASK)), root, this)
 
         methodCombo.addActionListener { formChanged() }
         urlField.document.addDocumentListener(object : DocumentAdapter() {
@@ -129,7 +152,7 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
             }
         }, this)
 
-        reloadFromDocument()
+        withWriteIntent { reloadFromDocument() }
     }
 
     // ---- form -> model -> document
@@ -155,7 +178,7 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
             url = UrlQuery.split(urlField.text).first,
             params = paramsTable.rows,
             headers = headersTable.rows,
-            body = bodyPanel.body,
+            body = withWriteIntent { bodyPanel.body }, // reads the code editor's document
         )
         updateTabTitles()
         saveTimer.restart()
@@ -163,7 +186,7 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
 
     /** Called by the save timer: write in a write-safe moment. */
     private fun requestSave() {
-        ApplicationManager.getApplication().invokeLater({ save() }, ModalityState.stateForComponent(root))
+        ApplicationManager.getApplication().invokeLater({ withWriteIntent { save() } }, ModalityState.stateForComponent(root))
     }
 
     private fun save() {
@@ -173,10 +196,51 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
         if (doc.text == RequestYaml.write(current)) return
         writingDocument = true
         try {
-            RequestStore.getInstance(project).save(file, current)
+            RequestStore.getInstance().save(file, current)
         } finally {
             writingDocument = false
         }
+    }
+
+    // ---- sending
+
+    private fun send() {
+        // Commit cell edits in progress and save, so what is sent is what is on disk.
+        paramsTable.stopEditing()
+        headersTable.stopEditing()
+        formChanged()
+        save()
+
+        val request = try {
+            SenderoHttpService.getInstance().sender.send(current)
+        } catch (e: RequestBuildException) {
+            responsePanel.showMessage(e.message.orEmpty(), isError = true)
+            return
+        }
+        inFlight = request
+        sendButton.text = SenderoBundle.message("editor.cancel")
+        responsePanel.showLoading()
+
+        request.result.whenComplete { response, error ->
+            ApplicationManager.getApplication().invokeLater({
+                if (inFlight !== request) return@invokeLater // cancelled, or the editor was closed
+                inFlight = null
+                sendButton.text = SenderoBundle.message("editor.send")
+                when {
+                    error is CancellationException -> responsePanel.showMessage(SenderoBundle.message("response.cancelled"), isError = false)
+                    error != null -> responsePanel.showMessage(RequestSender.describe(error), isError = true)
+                    else -> withWriteIntent { responsePanel.showResponse(response) }
+                }
+            }, ModalityState.any())
+        }
+    }
+
+    private fun cancelSend() {
+        val request = inFlight ?: return
+        inFlight = null
+        request.cancel()
+        sendButton.text = SenderoBundle.message("editor.send")
+        responsePanel.showMessage(SenderoBundle.message("response.cancelled"), isError = false)
     }
 
     // ---- document -> model -> form
@@ -248,16 +312,20 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
     override fun removePropertyChangeListener(listener: PropertyChangeListener) {}
 
     override fun deselectNotify() {
-        if (saveTimer.isRunning) save()
+        if (saveTimer.isRunning) withWriteIntent { save() }
     }
 
     override fun dispose() {
         reloadTimer.stop()
+        inFlight?.let {
+            inFlight = null
+            it.cancel()
+        }
         if (saveTimer.isRunning) {
             saveTimer.stop()
             val pending = current
             ApplicationManager.getApplication().invokeLater {
-                if (!project.isDisposed && file.isValid && !broken) RequestStore.getInstance(project).save(file, pending)
+                if (!project.isDisposed && file.isValid && !broken) withWriteIntent { RequestStore.getInstance().save(file, pending) }
             }
         }
     }

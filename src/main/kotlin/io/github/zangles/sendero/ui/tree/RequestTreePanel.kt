@@ -18,7 +18,7 @@ import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.project.guessProjectDir
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.vfs.VirtualFile
@@ -37,10 +37,12 @@ import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.tree.TreeUtil
 import io.github.zangles.sendero.SenderoBundle
+import io.github.zangles.sendero.settings.SenderoSettings
 import io.github.zangles.sendero.storage.InvalidRequestFileException
 import io.github.zangles.sendero.storage.RequestFiles
 import io.github.zangles.sendero.storage.RequestStore
 import io.github.zangles.sendero.ui.MethodStyle
+import io.github.zangles.sendero.ui.withWriteIntent
 import org.jetbrains.annotations.Nls
 import java.awt.Font
 import java.awt.event.KeyAdapter
@@ -78,17 +80,23 @@ private data class RequestNode(
     val broken: Boolean,
 ) : CollectionNode
 
-/** The collection tree: folders and requests under the project's `sendero/` folder. */
+/**
+ * The collection tree: the global request folder (the same in every project). The current
+ * project's top-level folder is shown in bold and expanded when the tree first opens.
+ */
 private class RequestTreePanel(
     private val project: Project,
     parentDisposable: Disposable,
 ) : SimpleToolWindowPanel(true, true) {
 
-    private val store = RequestStore.getInstance(project)
+    private val store = RequestStore.getInstance()
     private val model = DefaultTreeModel(DefaultMutableTreeNode())
     private val tree = Tree(model)
     private var rebuildQueued = false
     private var firstBuild = true
+
+    /** The collection folder as of the last rebuild. */
+    private var root: VirtualFile? = null
 
     init {
         tree.isRootVisible = false
@@ -99,7 +107,7 @@ private class RequestTreePanel(
         tree.emptyText.appendSecondaryText(
             SenderoBundle.message("tree.empty.create"),
             SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES,
-        ) { newRequest() }
+        ) { withWriteIntent { newRequest() } }
         TreeSpeedSearch.installOn(tree, true) { path -> (TreeUtil.getLastUserObject(path) as? CollectionNode)?.label() ?: "" }
 
         // A click opens the request (focus stays in the tree); double-click or Enter moves focus to it.
@@ -108,12 +116,12 @@ private class RequestTreePanel(
                 if (!SwingUtilities.isLeftMouseButton(e)) return
                 val path = tree.getPathForLocation(e.x, e.y) ?: return
                 val node = TreeUtil.getLastUserObject(path) as? RequestNode ?: return
-                open(node.file, focus = e.clickCount >= 2)
+                withWriteIntent { open(node.file, focus = e.clickCount >= 2) }
             }
         })
         tree.addKeyListener(object : KeyAdapter() {
             override fun keyPressed(e: KeyEvent) {
-                if (e.keyCode == KeyEvent.VK_ENTER) (selectedNode() as? RequestNode)?.let { open(it.file, focus = true) }
+                if (e.keyCode == KeyEvent.VK_ENTER) (selectedNode() as? RequestNode)?.let { withWriteIntent { open(it.file, focus = true) } }
             }
         })
 
@@ -153,28 +161,36 @@ private class RequestTreePanel(
         setContent(ScrollPaneFactory.createScrollPane(tree, true))
         PopupHandler.installPopupMenu(tree, popupActions, "Sendero.TreePopup")
 
-        project.messageBus.connect(parentDisposable).subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
+        val connection = project.messageBus.connect(parentDisposable)
+        connection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
             override fun after(events: List<VFileEvent>) {
                 if (events.any(::affectsCollection)) queueRebuild()
             }
         })
-        rebuild()
+        connection.subscribe(SenderoSettings.TOPIC, SenderoSettings.Listener {
+            firstBuild = true
+            queueRebuild()
+        })
+        queueRebuild()
     }
 
     // ---- building the tree
 
     private fun affectsCollection(event: VFileEvent): Boolean {
-        val rootPath = project.guessProjectDir()?.path?.let { "$it/${RequestStore.ROOT_DIR_NAME}" } ?: return false
-        fun inside(path: String?) = path != null && (path == rootPath || path.startsWith("$rootPath/"))
+        val rootPath = store.rootPath
+        fun inside(path: String?) = path != null && FileUtil.isAncestor(rootPath, path, false)
         return inside(event.path) || (event is VFileMoveEvent && inside(event.oldPath))
     }
+
+    private fun isProjectFolder(file: VirtualFile): Boolean =
+        file.isDirectory && file.parent == root && file.name.equals(store.projectFolderName(project), ignoreCase = true)
 
     private fun queueRebuild() {
         if (rebuildQueued) return
         rebuildQueued = true
         ApplicationManager.getApplication().invokeLater({
             rebuildQueued = false
-            rebuild()
+            withWriteIntent { rebuild() }
         }, project.disposed)
     }
 
@@ -183,7 +199,8 @@ private class RequestTreePanel(
         val selected = (selectedNode())?.file?.url
 
         val rootNode = DefaultMutableTreeNode()
-        store.findRoot()?.let { addChildren(rootNode, it) }
+        root = if (firstBuild) store.refreshAndFindRoot() else store.findRoot()
+        root?.let { addChildren(rootNode, it) }
         model.setRoot(rootNode)
 
         restoreExpansion(rootNode, expanded)
@@ -219,14 +236,15 @@ private class RequestTreePanel(
         return result
     }
 
-    /** [expanded] null: first build, expand every folder. */
-    private fun restoreExpansion(node: DefaultMutableTreeNode, expanded: Set<String>?) {
+    /** [expanded] null: first build, expand the current project's folder (and everything in it). */
+    private fun restoreExpansion(node: DefaultMutableTreeNode, expanded: Set<String>?, insideProject: Boolean = false) {
         for (child in node.children()) {
             val treeNode = child as DefaultMutableTreeNode
             val folder = treeNode.userObject as? FolderNode ?: continue
-            if (expanded == null || folder.file.url in expanded) {
+            val inProject = insideProject || isProjectFolder(folder.file)
+            if (if (expanded == null) inProject else folder.file.url in expanded) {
                 tree.expandPath(TreePath(treeNode.path))
-                restoreExpansion(treeNode, expanded)
+                restoreExpansion(treeNode, expanded, inProject)
             }
         }
     }
@@ -243,12 +261,15 @@ private class RequestTreePanel(
 
     // ---- operations
 
-    /** Where a new item goes: the selected folder, the folder of the selected request, or the root. */
-    private fun targetFolder(): VirtualFile? = when (val node = selectedNode()) {
+    /**
+     * Where a new item goes: the selected folder, or the folder of the selected request. With nothing
+     * selected, requests go to the project's folder (created on first use) and folders to the top level.
+     */
+    private fun targetFolder(forRequest: Boolean): VirtualFile? = when (val node = selectedNode()) {
         is FolderNode -> node.file
         is RequestNode -> node.file.parent
         null -> null
-    } ?: guarded { store.getOrCreateRoot() }
+    } ?: guarded { if (forRequest) store.getOrCreateProjectFolder(project) else store.getOrCreateRoot() }
 
     private fun newRequest() {
         val name = Messages.showInputDialog(
@@ -259,7 +280,7 @@ private class RequestTreePanel(
             SenderoBundle.message("tree.dialog.newRequest.default"),
             null,
         )?.takeIf { it.isNotBlank() } ?: return
-        val parent = targetFolder() ?: return
+        val parent = targetFolder(forRequest = true) ?: return
         val file = guarded { store.createRequest(parent, name) } ?: return
         rebuild()
         select(file.url)
@@ -275,7 +296,7 @@ private class RequestTreePanel(
             SenderoBundle.message("tree.dialog.newFolder.default"),
             null,
         )?.takeIf { it.isNotBlank() } ?: return
-        val parent = targetFolder() ?: return
+        val parent = targetFolder(forRequest = false) ?: return
         val folder = guarded { store.createFolder(parent, name) } ?: return
         rebuild()
         select(folder.url)
@@ -411,7 +432,12 @@ private class RequestTreePanel(
             when (val node = (value as? DefaultMutableTreeNode)?.userObject) {
                 is FolderNode -> {
                     icon = AllIcons.Nodes.Folder
-                    append(node.file.name)
+                    if (isProjectFolder(node.file)) {
+                        append(node.file.name, SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
+                        append("  " + SenderoBundle.message("tree.folder.currentProject"), SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES)
+                    } else {
+                        append(node.file.name)
+                    }
                 }
                 is RequestNode -> {
                     val methodFont = font.deriveFont(Font.BOLD, font.size2D - 1)

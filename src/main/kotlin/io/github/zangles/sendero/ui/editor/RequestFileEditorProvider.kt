@@ -34,7 +34,7 @@ class RequestTabTitleProvider : EditorTabTitleProvider, DumbAware {
     override fun getEditorTabTitle(project: Project, file: VirtualFile): String? {
         if (!RequestFiles.isRequestFileName(file.name)) return null
         return try {
-            RequestStore.getInstance(project).load(file).name
+            RequestStore.getInstance().load(file).name
         } catch (_: InvalidRequestFileException) {
             RequestFiles.nameFromFileName(file.name)
         } catch (_: IOException) {
