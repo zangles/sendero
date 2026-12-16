@@ -1,0 +1,23 @@
+<idea-plugin>
+    <id>io.github.zangles.sendero</id>
+    <name>Sendero</name>
+    <vendor url="https://github.com/zangles">zangles</vendor>
+    <description><![CDATA[
+        <p>A graphical HTTP client inside the IDE, in the style of Postman or Bruno: a tree of saved
+        requests, a URL bar with the method, tabs for params, headers and body, and the response
+        below. Requests are stored as one YAML file each, ready to commit with the project.</p>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <resource-bundle>messages.SenderoBundle</resource-bundle>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="Sendero"
+                    anchor="left"
+                    icon="/icons/sendero.svg"
+                    factoryClass="io.github.zangles.sendero.ui.tree.RequestTreeToolWindowFactory"/>
+        <fileEditorProvider implementation="io.github.zangles.sendero.ui.editor.RequestFileEditorProvider"/>
+        <editorTabTitleProvider implementation="io.github.zangles.sendero.ui.editor.RequestTabTitleProvider"/>
+    </extensions>
+</idea-plugin>
