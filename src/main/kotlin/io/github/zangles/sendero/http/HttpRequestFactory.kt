@@ -1,11 +1,14 @@
 package io.github.zangles.sendero.http
 
+import io.github.zangles.sendero.model.AuthType
 import io.github.zangles.sendero.model.BodyType
+import io.github.zangles.sendero.model.RequestAuth
 import io.github.zangles.sendero.model.RequestSpec
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpRequest
 import java.time.Duration
+import java.util.Base64
 
 /** The request is not complete enough to be sent; [message] says why, for the user. */
 class RequestBuildException(message: String) : Exception(message)
@@ -17,9 +20,8 @@ class BuiltRequest(val request: HttpRequest, val warnings: List<String>)
 object HttpRequestFactory {
 
     /** Headers `java.net.http` refuses to set: the client manages them itself. */
-    private val RESTRICTED_HEADERS = setOf("connection", "content-length", "expect", "host", "upgrade")
+    internal val RESTRICTED_HEADERS = setOf("connection", "content-length", "expect", "host", "upgrade")
 
-    private val VARIABLE = Regex("""\{\{\s*([^{}]+?)\s*}}""")
     private val SCHEME = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*://""")
 
     @Throws(RequestBuildException::class)
@@ -46,6 +48,13 @@ object HttpRequestFactory {
         fun hasHeader(name: String) = headers.any { it.key.trim().equals(name, ignoreCase = true) }
         if (!hasHeader("Accept")) builder.header("Accept", "*/*")
         if (!hasHeader("User-Agent")) builder.header("User-Agent", "Sendero")
+        authorization(spec.auth)?.let { value ->
+            if (hasHeader("Authorization")) {
+                warnings += "The Authorization header in Headers was sent instead of the Auth tab"
+            } else {
+                builder.header("Authorization", value)
+            }
+        }
 
         val (publisher, contentType) = body(spec)
         if (contentType != null && !hasHeader("Content-Type")) builder.header("Content-Type", contentType)
@@ -80,14 +89,20 @@ object HttpRequestFactory {
     }
 
     private fun body(spec: RequestSpec): Pair<HttpRequest.BodyPublisher, String?> {
+        val (text, contentType) = bodyText(spec) ?: return HttpRequest.BodyPublishers.noBody() to null
+        return HttpRequest.BodyPublishers.ofString(text, Charsets.UTF_8) to contentType
+    }
+
+    /** The body as sent (form fields encoded) and its default Content-Type; null when there is none. */
+    @Throws(RequestBuildException::class)
+    fun bodyText(spec: RequestSpec): Pair<String, String>? {
         val body = spec.body
         return when (body.type) {
-            BodyType.NONE -> HttpRequest.BodyPublishers.noBody() to null
+            BodyType.NONE -> null
             BodyType.FORM_URLENCODED -> {
                 val fields = body.form.filter { it.enabled && it.key.isNotEmpty() }
                 checkVariables(fields.flatMap { listOf(it.key, it.value) })
-                val encoded = fields.joinToString("&") { "${formEncode(it.key)}=${formEncode(it.value)}" }
-                HttpRequest.BodyPublishers.ofString(encoded) to "application/x-www-form-urlencoded"
+                fields.joinToString("&") { "${formEncode(it.key)}=${formEncode(it.value)}" } to "application/x-www-form-urlencoded"
             }
             BodyType.JSON, BodyType.XML, BodyType.TEXT -> {
                 checkVariables(listOf(body.content))
@@ -96,20 +111,38 @@ object HttpRequestFactory {
                     BodyType.XML -> "application/xml"
                     else -> "text/plain"
                 }
-                HttpRequest.BodyPublishers.ofString(body.content, Charsets.UTF_8) to contentType
+                body.content to contentType
+            }
+        }
+    }
+
+    /** The `Authorization` value for the Auth tab, or null when it sends nothing (no type, or an empty token). */
+    @Throws(RequestBuildException::class)
+    fun authorization(auth: RequestAuth): String? = when (auth.type) {
+        AuthType.NONE -> null
+        AuthType.BEARER -> {
+            checkVariables(listOf(auth.token))
+            auth.token.trim().takeIf { it.isNotEmpty() }?.let { "Bearer $it" }
+        }
+        AuthType.BASIC -> {
+            checkVariables(listOf(auth.username, auth.password))
+            if (auth.username.isEmpty() && auth.password.isEmpty()) {
+                null
+            } else {
+                "Basic " + Base64.getEncoder().encodeToString("${auth.username}:${auth.password}".toByteArray(Charsets.UTF_8))
             }
         }
     }
 
     private fun formEncode(text: String) = URLEncoder.encode(text, Charsets.UTF_8)
 
-    /** Environments come in a later version: say so instead of sending `{{baseUrl}}` literally. */
+    /** Variables still in the text were not resolved: say which, instead of sending `{{baseUrl}}` literally. */
     private fun checkVariables(texts: List<String>) {
-        val names = texts.flatMap { text -> VARIABLE.findAll(text).map { it.groupValues[1] } }.distinct()
+        val names = texts.flatMap { Variables.names(it) }.distinct()
         if (names.isNotEmpty()) {
             throw RequestBuildException(
-                "Variables are not supported yet (environments come in a later version): " +
-                    names.joinToString { "{{$it}}" },
+                "Undefined variables: " + names.joinToString { "{{$it}}" } +
+                    ". Choose an environment next to the URL, or add them with Manage Environments… in that list.",
             )
         }
     }

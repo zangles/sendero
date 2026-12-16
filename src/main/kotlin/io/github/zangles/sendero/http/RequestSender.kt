@@ -2,6 +2,7 @@ package io.github.zangles.sendero.http
 
 import io.github.zangles.sendero.model.RequestSpec
 import java.net.ConnectException
+import java.net.CookieHandler
 import java.net.URI
 import java.net.UnknownHostException
 import java.net.http.HttpClient
@@ -49,11 +50,12 @@ class InFlightRequest(val result: CompletableFuture<ResponseData>, private val o
 }
 
 /** Sends requests with a `java.net.http` client. Pure: the IDE wiring lives in [SenderoHttpService]. */
-class RequestSender(private val client: HttpClient, private val timeout: Duration? = null) {
+class RequestSender(private val client: HttpClient) {
 
+    /** Sends [spec] with its variables resolved; [timeout] is the wait for the response (null: no limit). */
     @Throws(RequestBuildException::class)
-    fun send(spec: RequestSpec): InFlightRequest {
-        val built = HttpRequestFactory.build(spec, timeout)
+    fun send(spec: RequestSpec, variables: Map<String, String> = emptyMap(), timeout: Duration? = null): InFlightRequest {
+        val built = HttpRequestFactory.build(Variables.resolve(spec, variables), timeout)
         val started = System.nanoTime()
         val call = client.sendAsync(built.request, HttpResponse.BodyHandlers.ofByteArray())
         val result = call.thenApply { response ->
@@ -73,12 +75,17 @@ class RequestSender(private val client: HttpClient, private val timeout: Duratio
     }
 
     companion object {
-        fun newClient(sslContext: SSLContext? = null): HttpClient = HttpClient.newBuilder()
+        fun newClient(sslContext: SSLContext? = null, cookies: CookieHandler? = null): HttpClient = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(15))
             .apply { sslContext?.let(::sslContext) }
+            .apply { cookies?.let(::cookieHandler) }
             .build()
+
+        /** The server took longer than the timeout to answer (not a connection timeout). */
+        fun isResponseTimeout(error: Throwable): Boolean =
+            generateSequence(error) { it.cause }.any { it is HttpTimeoutException && it !is HttpConnectTimeoutException }
 
         /** A short message for the user instead of a stack trace. */
         fun describe(error: Throwable): String {

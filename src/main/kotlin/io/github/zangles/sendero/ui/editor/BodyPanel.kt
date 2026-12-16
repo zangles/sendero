@@ -27,7 +27,11 @@ import javax.swing.JPanel
 import javax.swing.SwingConstants
 
 /** The Body tab: none, form-urlencoded, or raw text (JSON, XML or plain text) in a code editor. */
-class BodyPanel(project: Project, private val onChange: () -> Unit) {
+class BodyPanel(
+    project: Project,
+    private val variables: () -> List<VariableSuggestion> = { emptyList() },
+    private val onChange: () -> Unit,
+) {
 
     private enum class Kind { NONE, FORM, RAW }
 
@@ -53,11 +57,13 @@ class BodyPanel(project: Project, private val onChange: () -> Unit) {
     private val formTable = KeyValueTable(
         SenderoBundle.message("editor.table.key"),
         SenderoBundle.message("editor.table.value"),
+        variables = variables,
     ) { changed() }
 
     private val rawEditor = EditorTextField(EditorFactory.getInstance().createDocument(""), project, RawLanguage.JSON.fileType, false, false).apply {
         setFontInheritedFromLAF(false)
         addSettingsProvider { editor ->
+            EditorVariableCompletion.install(editor, variables)
             editor.setVerticalScrollbarVisible(true)
             editor.setHorizontalScrollbarVisible(true)
             editor.settings.isLineNumbersShown = true

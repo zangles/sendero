@@ -1,7 +1,9 @@
 package io.github.zangles.sendero.http
 
+import io.github.zangles.sendero.model.AuthType
 import io.github.zangles.sendero.model.BodyType
 import io.github.zangles.sendero.model.KeyValue
+import io.github.zangles.sendero.model.RequestAuth
 import io.github.zangles.sendero.model.RequestBody
 import io.github.zangles.sendero.model.RequestSpec
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -59,6 +61,25 @@ class HttpRequestFactoryTest {
         assertEquals("*/*", request.headers().firstValue("Accept").get())
         assertFalse(request.headers().firstValue("X-Off").isPresent)
         assertEquals(1, built.warnings.size) // Host is managed by the client
+    }
+
+    @Test
+    fun `auth tab becomes the Authorization header`() {
+        fun authHeader(auth: RequestAuth, headers: List<KeyValue> = emptyList()) =
+            HttpRequestFactory.build(RequestSpec(name = "t", url = "http://x", auth = auth, headers = headers))
+
+        assertEquals("Bearer abc", authHeader(RequestAuth(AuthType.BEARER, token = " abc ")).request.headers().firstValue("Authorization").get())
+        assertEquals(
+            "Basic am9zw6k6c2VjcmV0bw==", // base64("josé:secreto") in UTF-8
+            authHeader(RequestAuth(AuthType.BASIC, username = "josé", password = "secreto")).request.headers().firstValue("Authorization").get(),
+        )
+        assertFalse(authHeader(RequestAuth(AuthType.BEARER, token = "")).request.headers().firstValue("Authorization").isPresent)
+        assertFalse(authHeader(RequestAuth(AuthType.NONE, token = "kept")).request.headers().firstValue("Authorization").isPresent)
+
+        // A header typed in Headers wins, and the user is told.
+        val built = authHeader(RequestAuth(AuthType.BEARER, token = "tab"), listOf(KeyValue("Authorization", "Bearer typed")))
+        assertEquals(listOf("Bearer typed"), built.request.headers().allValues("Authorization"))
+        assertEquals(1, built.warnings.size)
     }
 
     @Test

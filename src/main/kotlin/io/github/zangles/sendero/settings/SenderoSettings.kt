@@ -24,10 +24,51 @@ class SenderoSettings : SimplePersistentStateComponent<SenderoSettings.SettingsS
     class SettingsState : BaseState() {
         /** Null: the default folder, [defaultCollectionPath]. */
         var collectionPath by string()
+
+        /** Active environment per top-level folder (folder name -> environment name). */
+        var activeEnvironments by map<String, String>()
+
+        /** `.env` file per environment (`folder/environment` -> absolute path). */
+        var dotEnvFiles by map<String, String>()
+
+        /** Where the response goes in the request editor; null: [ResponseLayout.AUTO]. */
+        var responseLayout by string()
+
+        /** How many sent requests the history keeps; 0 turns it off. */
+        var historyLimit by property(DEFAULT_HISTORY_LIMIT)
+
+        /** Seconds to wait for a response when the request does not say; 0: no limit. */
+        var requestTimeout by property(DEFAULT_TIMEOUT_SECONDS)
     }
+
+    enum class ResponseLayout { AUTO, BOTTOM, RIGHT }
+
+    var responseLayout: ResponseLayout
+        get() = ResponseLayout.entries.firstOrNull { it.name == state.responseLayout } ?: ResponseLayout.AUTO
+        set(value) {
+            val stored = value.takeIf { it != ResponseLayout.AUTO }?.name
+            if (stored == state.responseLayout) return
+            state.responseLayout = stored
+            ApplicationManager.getApplication().messageBus.syncPublisher(TOPIC).layoutChanged()
+        }
+
+    var historyLimit: Int
+        get() = state.historyLimit.coerceIn(0, MAX_HISTORY_LIMIT)
+        set(value) {
+            state.historyLimit = value.coerceIn(0, MAX_HISTORY_LIMIT)
+        }
+
+    /** Seconds to wait for a response when the request does not say; 0: no limit. */
+    var requestTimeoutSeconds: Int
+        get() = state.requestTimeout.coerceIn(0, MAX_TIMEOUT_SECONDS)
+        set(value) {
+            state.requestTimeout = value.coerceIn(0, MAX_TIMEOUT_SECONDS)
+        }
 
     fun interface Listener {
         fun collectionPathChanged()
+
+        fun layoutChanged() {}
     }
 
     /** The folder with all the requests. */
@@ -45,7 +86,32 @@ class SenderoSettings : SimplePersistentStateComponent<SenderoSettings.SettingsS
         ApplicationManager.getApplication().messageBus.syncPublisher(TOPIC).collectionPathChanged()
     }
 
+    fun activeEnvironment(folder: String): String? = state.activeEnvironments[folder]
+
+    /** Remembers the active environment of a folder; null clears it. */
+    fun setActiveEnvironment(folder: String, environment: String?) {
+        val updated = state.activeEnvironments.toMutableMap()
+        if (environment == null) updated.remove(folder) else updated[folder] = environment
+        if (updated != state.activeEnvironments) state.activeEnvironments = updated
+    }
+
+    /** The `.env` file linked to an environment of a folder, if any. */
+    fun dotEnvFile(folder: String, environment: String): String? = state.dotEnvFiles["$folder/$environment"]
+
+    /** Links a `.env` file to an environment of a folder; null or blank unlinks it. */
+    fun setDotEnvFile(folder: String, environment: String, path: String?) {
+        val updated = state.dotEnvFiles.toMutableMap()
+        val key = "$folder/$environment"
+        if (path.isNullOrBlank()) updated.remove(key) else updated[key] = path.trim()
+        if (updated != state.dotEnvFiles) state.dotEnvFiles = updated
+    }
+
     companion object {
+        const val DEFAULT_HISTORY_LIMIT = 200
+        const val MAX_HISTORY_LIMIT = 5000
+        const val DEFAULT_TIMEOUT_SECONDS = 60
+        const val MAX_TIMEOUT_SECONDS = 3600
+
         @JvmField
         @Topic.AppLevel
         val TOPIC: Topic<Listener> = Topic.create("Sendero collection path changed", Listener::class.java)

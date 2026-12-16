@@ -143,6 +143,19 @@ class RequestStore : Disposable {
         if (target != file.name) write("Rename Request") { file.rename(this, target) }
     }
 
+    /** Whether [file] can be moved into [target]: not into itself, its own subfolder or where it already is. */
+    fun canMove(file: VirtualFile, target: VirtualFile): Boolean =
+        target.isDirectory && file.parent != target && file != target && !VfsUtilCore.isAncestor(file, target, false)
+
+    /** Moves a request or folder into [target]; refuses when [target] has an item with that name. */
+    @RequiresEdt
+    @Throws(IOException::class)
+    fun move(file: VirtualFile, target: VirtualFile) {
+        if (!canMove(file, target)) throw IOException("${file.name} cannot be moved into ${target.name}")
+        if (target.hasChild(file.name)) throw IOException("${target.name} already has an item named ${RequestFiles.nameFromFileName(file.name)}")
+        write("Move") { file.move(this, target) }
+    }
+
     @RequiresEdt
     @Throws(IOException::class)
     fun delete(file: VirtualFile) {

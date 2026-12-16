@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "io.github.zangles.sendero"
-version = "0.3.0"
+version = "0.12.0"
 
 repositories {
     mavenCentral()

@@ -1,7 +1,9 @@
 package io.github.zangles.sendero.storage
 
+import io.github.zangles.sendero.model.AuthType
 import io.github.zangles.sendero.model.BodyType
 import io.github.zangles.sendero.model.KeyValue
+import io.github.zangles.sendero.model.RequestAuth
 import io.github.zangles.sendero.model.RequestBody
 import io.github.zangles.sendero.model.RequestSpec
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -60,6 +62,48 @@ class RequestYamlTest {
 
         """.trimIndent()
         assertEquals(expected, RequestYaml.write(full))
+    }
+
+    @Test
+    fun `auth is written after params and keeps every field`() {
+        val spec = RequestSpec(
+            name = "Login",
+            url = "http://x",
+            params = listOf(KeyValue("a", "1")),
+            auth = RequestAuth(AuthType.BASIC, token = "old", username = "admin", password = "{{password}}"),
+        )
+        val text = RequestYaml.write(spec)
+        assertEquals(
+            """
+            name: Login
+            method: GET
+            url: http://x
+            params:
+              - key: a
+                value: 1
+            auth:
+              type: basic
+              token: old
+              username: admin
+              password: '{{password}}'
+
+            """.trimIndent(),
+            text,
+        )
+        assertEquals(spec, RequestYaml.read(text, "x"))
+        assertEquals(RequestAuth(), RequestYaml.read("auth:\n  type: oauth2\n", "x").auth)
+    }
+
+    @Test
+    fun `docs and timeout go last and come back`() {
+        val spec = RequestSpec(name = "x", url = "http://a.test", docs = "# Título\n\nDevuelve **200**.", timeoutSeconds = 0)
+        val text = RequestYaml.write(spec)
+        assertEquals(
+            "name: x\nmethod: GET\nurl: http://a.test\nsettings:\n  timeout_seconds: 0\ndocs: |-\n  # Título\n\n  Devuelve **200**.\n",
+            text,
+        )
+        assertEquals(spec, RequestYaml.read(text, "x"))
+        assertEquals(null, RequestYaml.read("name: x\nsettings:\n  timeout_seconds: lots\n", "x").timeoutSeconds)
     }
 
     @Test

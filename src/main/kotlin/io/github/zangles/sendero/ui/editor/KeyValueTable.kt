@@ -5,7 +5,7 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.TableUtil
 import com.intellij.ui.ToolbarDecorator
-import com.intellij.ui.components.JBTextField
+import com.intellij.ui.components.JBPasswordField
 import com.intellij.ui.table.JBTable
 import com.intellij.util.ui.EditableModel
 import com.intellij.util.ui.JBUI
@@ -22,6 +22,7 @@ import javax.swing.JLabel
 import javax.swing.JTable
 import javax.swing.KeyStroke
 import javax.swing.table.AbstractTableModel
+import javax.swing.table.TableCellEditor
 import javax.swing.table.TableCellRenderer
 
 /**
@@ -31,10 +32,22 @@ import javax.swing.table.TableCellRenderer
 class KeyValueTable(
     private val keyPlaceholder: String,
     private val valuePlaceholder: String,
+    /** Offered while typing a key (header names); empty: a plain text field. */
+    private val keySuggestions: List<String> = emptyList(),
+    /** Offered while typing a value, given the row's key. */
+    private val valueSuggestions: (key: String) -> List<String> = { emptyList() },
+    /** Offered after `{{` in keys and values. */
+    private val variables: () -> List<VariableSuggestion> = { emptyList() },
+    /** Environment variables: a Secret column, and secret values masked and typed as passwords. */
+    private val secrets: Boolean = false,
     private val onChange: () -> Unit,
 ) {
     private val model = Model()
-    private val table = JBTable(model)
+    private val passwordEditor = DefaultCellEditor(JBPasswordField()).apply { clickCountToStart = 1 }
+    private val table = object : JBTable(model) {
+        override fun getCellEditor(row: Int, column: Int): TableCellEditor =
+            if (column == COLUMN_VALUE && isSecret(row)) passwordEditor else super.getCellEditor(row, column)
+    }
 
     val component: JComponent
 
@@ -61,11 +74,25 @@ class KeyValueTable(
             maxWidth = width
             cellRenderer = EnabledRenderer()
         }
-        val textEditor = DefaultCellEditor(JBTextField()).apply { clickCountToStart = 1 }
+        val keyEditor = DefaultCellEditor(
+            SuggestionTextField({ keySuggestions }, variables),
+        ).apply { clickCountToStart = 1 }
+        val valueEditor = DefaultCellEditor(
+            SuggestionTextField({ valueSuggestions(model.items.getOrNull(table.editingRow)?.key.orEmpty()) }, variables),
+        ).apply { clickCountToStart = 1 }
         for (column in 1..2) {
             table.columnModel.getColumn(column).apply {
-                cellEditor = textEditor
+                cellEditor = if (column == 1) keyEditor else valueEditor
                 cellRenderer = TextRenderer()
+            }
+        }
+
+        if (secrets) {
+            table.columnModel.getColumn(COLUMN_SECRET).apply {
+                val width = JBUI.scale(64)
+                minWidth = width
+                maxWidth = width
+                cellRenderer = EnabledRenderer()
             }
         }
 
@@ -90,29 +117,33 @@ class KeyValueTable(
 
     private fun isGhost(row: Int) = row >= model.items.size
 
+    private fun isSecret(row: Int) = secrets && !isGhost(row) && model.items[row].secret
+
     private inner class Model : AbstractTableModel(), EditableModel {
         val items = mutableListOf<KeyValue>()
 
         override fun getRowCount() = items.size + 1
-        override fun getColumnCount() = 3
+        override fun getColumnCount() = if (secrets) 4 else 3
 
         override fun getColumnName(column: Int): String = when (column) {
             0 -> ""
             1 -> SenderoBundle.message("editor.table.key")
+            COLUMN_SECRET -> SenderoBundle.message("env.dialog.secret")
             else -> SenderoBundle.message("editor.table.value")
         }
 
         override fun getColumnClass(column: Int): Class<*> =
-            if (column == 0) Boolean::class.javaObjectType else String::class.java
+            if (column == 0 || column == COLUMN_SECRET) Boolean::class.javaObjectType else String::class.java
 
-        override fun isCellEditable(row: Int, column: Int) = column != 0 || !isGhost(row)
+        override fun isCellEditable(row: Int, column: Int) = (column != 0 && column != COLUMN_SECRET) || !isGhost(row)
 
         override fun getValueAt(row: Int, column: Int): Any? {
-            if (isGhost(row)) return if (column == 0) null else ""
+            if (isGhost(row)) return if (column == 0 || column == COLUMN_SECRET) null else ""
             val kv = items[row]
             return when (column) {
                 0 -> kv.enabled
                 1 -> kv.key
+                COLUMN_SECRET -> kv.secret
                 else -> kv.value
             }
         }
@@ -131,6 +162,7 @@ class KeyValueTable(
             val updated = when (column) {
                 0 -> kv.copy(enabled = value as? Boolean ?: true)
                 1 -> kv.copy(key = value?.toString().orEmpty())
+                COLUMN_SECRET -> kv.copy(secret = value as? Boolean ?: false)
                 else -> kv.copy(value = value?.toString().orEmpty())
             }
             if (updated != kv) {
@@ -188,11 +220,18 @@ class KeyValueTable(
                 return
             }
             val attributes = if (model.items[row].enabled) SimpleTextAttributes.REGULAR_ATTRIBUTES else SimpleTextAttributes.GRAYED_ATTRIBUTES
-            append(value?.toString().orEmpty(), attributes)
+            val text = value?.toString().orEmpty()
+            when {
+                column != COLUMN_VALUE || !isSecret(row) -> append(text, attributes)
+                text.isEmpty() -> append(SenderoBundle.message("env.dialog.secret.noValue"), SimpleTextAttributes.GRAYED_ITALIC_ATTRIBUTES)
+                else -> append("\u2022".repeat(8), attributes)
+            }
         }
     }
 
     private companion object {
         const val REMOVE_ROWS = "sendero.removeRows"
+        const val COLUMN_VALUE = 2
+        const val COLUMN_SECRET = 3
     }
 }

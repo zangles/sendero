@@ -1,11 +1,24 @@
 package io.github.zangles.sendero.ui.response
 
+import com.intellij.icons.AllIcons
+import com.intellij.ide.DataManager
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.IdeActions
+import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.fileChooser.FileChooserFactory
+import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.fileTypes.FileType
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.EditorTextField
 import com.intellij.ui.JBColor
@@ -25,12 +38,16 @@ import java.awt.CardLayout
 import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.GridBagLayout
+import java.io.IOException
+import java.nio.file.Files
+import javax.swing.Icon
+import javax.swing.JButton
 import javax.swing.JPanel
 import javax.swing.SwingConstants
 import javax.swing.table.DefaultTableModel
 
 /** The lower half of the request editor: nothing yet, sending, a message (error or cancelled), or a response. */
-class ResponsePanel(project: Project) {
+class ResponsePanel(private val project: Project) {
 
     private enum class Card { EMPTY, LOADING, MESSAGE, RESPONSE }
 
@@ -64,6 +81,13 @@ class ResponsePanel(project: Project) {
     }
     private var bodyFileType: FileType = PlainTextFileType.INSTANCE
 
+    private val searchButton = toolbarButton(AllIcons.Actions.Search, SenderoBundle.message("response.search.tooltip"))
+    private val saveButton = toolbarButton(AllIcons.Actions.MenuSaveall, SenderoBundle.message("response.save.tooltip"))
+
+    /** The response on show, for saving its body. */
+    var shownResponse: ResponseData? = null
+        private set
+
     private val headersModel = object : DefaultTableModel(
         arrayOf(SenderoBundle.message("response.headers.name"), SenderoBundle.message("response.headers.value")), 0,
     ) {
@@ -77,12 +101,22 @@ class ResponsePanel(project: Project) {
         }
         val message = JPanel(BorderLayout()).apply { add(messageArea, BorderLayout.NORTH) }
 
-        val statusBar = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(12), JBUI.scale(4))).apply {
+        val statusInfo = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(12), JBUI.scale(4))).apply {
             add(statusLabel)
             add(timeLabel)
             add(sizeLabel)
             add(warningLabel)
         }
+        val statusActions = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(2), JBUI.scale(2))).apply {
+            add(searchButton)
+            add(saveButton)
+        }
+        val statusBar = JPanel(BorderLayout()).apply {
+            add(statusInfo, BorderLayout.CENTER)
+            add(statusActions, BorderLayout.EAST)
+        }
+        searchButton.addActionListener { searchBody() }
+        saveButton.addActionListener { saveBody() }
         statusLabel.font = statusLabel.font.deriveFont(Font.BOLD)
         listOf(timeLabel, sizeLabel).forEach { it.foreground = UIUtil.getContextHelpForeground() }
 
@@ -116,6 +150,9 @@ class ResponsePanel(project: Project) {
 
     /** Must run with the write-intent lock: it replaces the viewer's document text. */
     fun showResponse(response: ResponseData) {
+        shownResponse = response
+        searchButton.isEnabled = response.body.isNotEmpty()
+        saveButton.isEnabled = response.body.isNotEmpty()
         val code = response.statusCode
         statusLabel.text = "$code ${HttpStatus.phrase(code)}".trim()
         statusLabel.foreground = statusColor(code)
@@ -142,6 +179,38 @@ class ResponsePanel(project: Project) {
 
         tabs.selectedIndex = 0
         cards.show(component, Card.RESPONSE.name)
+    }
+
+    /** Opens the IDE's find bar on the body, as Ctrl+F does in the viewer. */
+    private fun searchBody() {
+        tabs.selectedIndex = 0
+        val editor = bodyViewer.editor ?: return
+        val action = ActionManager.getInstance().getAction(IdeActions.ACTION_FIND) ?: return
+        IdeFocusManager.getInstance(project).requestFocus(editor.contentComponent, true).doWhenDone {
+            val context = DataManager.getInstance().getDataContext(editor.contentComponent)
+            ActionUtil.performAction(action, AnActionEvent.createEvent(action, context, null, ActionPlaces.UNKNOWN, ActionUiKind.NONE, null))
+        }
+    }
+
+    /** Saves the body as received (not the pretty-printed view) to a file the user picks. */
+    private fun saveBody() {
+        val response = shownResponse ?: return
+        val extension = ResponseFiles.extension(response.contentType)
+        val descriptor = FileSaverDescriptor(SenderoBundle.message("response.save.title"), "", extension)
+        val target = FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project)
+            .save(null as VirtualFile?, ResponseFiles.defaultName(response.uri, extension)) ?: return
+        try {
+            Files.write(target.file.toPath(), response.body)
+            target.virtualFile // refreshes the VFS so the IDE sees the file
+        } catch (e: IOException) {
+            Messages.showErrorDialog(project, e.message ?: e.toString(), SenderoBundle.message("response.save.title"))
+        }
+    }
+
+    private fun toolbarButton(icon: Icon, tooltip: String) = JButton(icon).apply {
+        toolTipText = tooltip
+        putClientProperty("JButton.buttonType", "toolbar")
+        isFocusable = false
     }
 
     private fun displayBody(response: ResponseData): Pair<String, FileType> {
@@ -181,17 +250,19 @@ class ResponsePanel(project: Project) {
 
     private fun stdFileType(name: String): FileType = FileTypeManager.getInstance().getStdFileType(name)
 
-    private fun statusColor(code: Int) = when (code) {
-        in 200..299 -> JBColor(0x1E8E3E, 0x6AAB73)
-        in 300..399 -> JBColor(0x2C64C9, 0x5C92F5)
-        in 400..499 -> JBColor(0xB76E00, 0xE0A24A)
-        else -> JBColor(0xC9342F, 0xF0716A)
-    }
 
     private fun formatDuration(ms: Long): String = if (ms < 1000) "$ms ms" else String.format("%.2f s", ms / 1000.0)
 
-    private companion object {
+    companion object {
+        /** The color for an HTTP status: green for 2xx, blue 3xx, orange 4xx, red 5xx. */
+        fun statusColor(code: Int): JBColor = when (code) {
+            in 200..299 -> JBColor(0x1E8E3E, 0x6AAB73)
+            in 300..399 -> JBColor(0x2C64C9, 0x5C92F5)
+            in 400..499 -> JBColor(0xB76E00, 0xE0A24A)
+            else -> JBColor(0xC9342F, 0xF0716A)
+        }
+
         /** Larger bodies are shown cut: a multi-megabyte document makes the viewer slow. */
-        const val MAX_DISPLAY_BYTES = 5 * 1024 * 1024
+        private const val MAX_DISPLAY_BYTES = 5 * 1024 * 1024
     }
 }

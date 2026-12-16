@@ -13,14 +13,17 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.fileChooser.FileChooser
+import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.SimpleToolWindowPanel
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
@@ -29,40 +32,68 @@ import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.ColoredTreeCellRenderer
+import com.intellij.ui.DocumentAdapter
+import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.ScrollPaneFactory
+import com.intellij.ui.SearchTextField
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.TreeSpeedSearch
 import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.treeStructure.Tree
+import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.tree.TreeUtil
 import io.github.zangles.sendero.SenderoBundle
+import io.github.zangles.sendero.importer.CollectionImport
+import io.github.zangles.sendero.importer.CollectionWriter
+import io.github.zangles.sendero.importer.ImportException
+import io.github.zangles.sendero.importer.ImportedCollection
 import io.github.zangles.sendero.settings.SenderoSettings
+import io.github.zangles.sendero.storage.EnvironmentStore
 import io.github.zangles.sendero.storage.InvalidRequestFileException
 import io.github.zangles.sendero.storage.RequestFiles
 import io.github.zangles.sendero.storage.RequestStore
+import io.github.zangles.sendero.ui.CurlClipboard
 import io.github.zangles.sendero.ui.MethodStyle
+import io.github.zangles.sendero.ui.cookies.CookiesDialog
+import io.github.zangles.sendero.ui.environment.EnvironmentsDialog
+import io.github.zangles.sendero.ui.history.HistoryPanel
+import io.github.zangles.sendero.ui.importer.CollectionImportDialog
+import io.github.zangles.sendero.ui.importer.CurlImportDialog
 import io.github.zangles.sendero.ui.withWriteIntent
-import org.jetbrains.annotations.Nls
+import java.awt.BorderLayout
 import java.awt.Font
+import java.awt.Point
+import java.awt.datatransfer.StringSelection
+import java.awt.datatransfer.Transferable
 import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.io.IOException
+import javax.swing.DropMode
 import javax.swing.Icon
+import javax.swing.JComponent
+import javax.swing.JPanel
 import javax.swing.JTree
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
+import javax.swing.TransferHandler
+import javax.swing.event.DocumentEvent
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 import javax.swing.tree.TreeSelectionModel
+import org.jetbrains.annotations.Nls
 
 class RequestTreeToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
-        val panel = RequestTreePanel(project, toolWindow.disposable)
-        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(panel, null, false))
+        // The collection on top and the history below, in one view; the divider position is remembered.
+        val split = OnePixelSplitter(true, "Sendero.ToolWindow.HistorySplit", 0.65f).apply {
+            firstComponent = RequestTreePanel(project, toolWindow.disposable)
+            secondComponent = HistoryPanel(project, toolWindow.disposable)
+        }
+        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(split, null, false))
     }
 }
 
@@ -78,6 +109,7 @@ private data class RequestNode(
     val name: String,
     val method: String,
     val broken: Boolean,
+    val url: String = "",
 ) : CollectionNode
 
 /**
@@ -94,6 +126,10 @@ private class RequestTreePanel(
     private val tree = Tree(model)
     private var rebuildQueued = false
     private var firstBuild = true
+    private val filterField = SearchTextField(false)
+
+    /** The expanded folders when filtering started, restored when the filter is cleared. */
+    private var expandedBeforeFilter: Set<String>? = null
 
     /** The collection folder as of the last rebuild. */
     private var root: VirtualFile? = null
@@ -129,6 +165,7 @@ private class RequestTreePanel(
         val toolbarActions = DefaultActionGroup(
             NewRequestAction(),
             NewFolderAction(),
+            importGroup(),
             Separator.getInstance(),
             CommonActionsManager.getInstance().createExpandAllAction(expander, tree),
             CommonActionsManager.getInstance().createCollapseAllAction(expander, tree),
@@ -139,10 +176,14 @@ private class RequestTreePanel(
         val popupActions = DefaultActionGroup(
             NewRequestAction(),
             NewFolderAction(),
+            importGroup(),
             Separator.getInstance(),
             duplicate,
+            CopyCurlAction(),
             rename,
             OpenYamlAction(),
+            EnvironmentsAction(),
+            CookiesAction(),
             Separator.getInstance(),
             delete,
         )
@@ -158,7 +199,17 @@ private class RequestTreePanel(
         val toolbar = ActionManager.getInstance().createActionToolbar("Sendero.Tree", toolbarActions, true)
         toolbar.targetComponent = tree
         setToolbar(toolbar.component)
-        setContent(ScrollPaneFactory.createScrollPane(tree, true))
+        filterField.textEditor.emptyText.text = SenderoBundle.message("tree.filter.placeholder")
+        filterField.addDocumentListener(object : DocumentAdapter() {
+            override fun textChanged(e: DocumentEvent) = filterChanged()
+        })
+        setContent(JPanel(BorderLayout()).apply {
+            add(filterField.apply { border = JBUI.Borders.empty(2, 4) }, BorderLayout.NORTH)
+            add(ScrollPaneFactory.createScrollPane(tree, true), BorderLayout.CENTER)
+        })
+        tree.dragEnabled = true
+        tree.dropMode = DropMode.ON
+        tree.transferHandler = MoveHandler()
         PopupHandler.installPopupMenu(tree, popupActions, "Sendero.TreePopup")
 
         val connection = project.messageBus.connect(parentDisposable)
@@ -195,17 +246,107 @@ private class RequestTreePanel(
     }
 
     private fun rebuild() {
-        val expanded = if (firstBuild) null else expandedFolders()
+        val terms = filterTerms()
+        // While filtering everything that matches is expanded; the user's expansion comes back after.
+        val expanded = when {
+            firstBuild -> null
+            terms.isNotEmpty() -> expandedBeforeFilter ?: expandedFolders().also { expandedBeforeFilter = it }
+            else -> expandedBeforeFilter ?: expandedFolders()
+        }
         val selected = (selectedNode())?.file?.url
 
         val rootNode = DefaultMutableTreeNode()
         root = if (firstBuild) store.refreshAndFindRoot() else store.findRoot()
         root?.let { addChildren(rootNode, it) }
+        if (terms.isNotEmpty()) prune(rootNode, terms)
         model.setRoot(rootNode)
 
-        restoreExpansion(rootNode, expanded)
+        if (terms.isNotEmpty()) {
+            TreeUtil.expandAll(tree)
+            tree.emptyText.text = SenderoBundle.message("tree.filter.nothing")
+        } else {
+            restoreExpansion(rootNode, expanded)
+            expandedBeforeFilter = null
+            tree.emptyText.text = SenderoBundle.message("tree.empty.text")
+        }
         firstBuild = false
         selected?.let(::select)
+    }
+
+    // ---- filter
+
+    private fun filterTerms(): List<String> = filterField.text.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+
+    private fun filterChanged() = queueRebuild()
+
+    /**
+     * Keeps what matches every term: requests by method, name or URL, folders by name (with all
+     * they hold). Returns whether [node] stays.
+     */
+    private fun prune(node: DefaultMutableTreeNode, terms: List<String>): Boolean {
+        val own = when (val item = node.userObject) {
+            is FolderNode -> terms.all { it in item.file.name.lowercase() }
+            is RequestNode -> "${item.method} ${item.name} ${item.url}".lowercase().let { text -> terms.all { it in text } }
+            else -> false
+        }
+        if (own) return true
+        val children = node.children().toList().map { it as DefaultMutableTreeNode }
+        children.filterNot { prune(it, terms) }.forEach(node::remove)
+        return node.childCount > 0
+    }
+
+    // ---- drag and drop
+
+    /**
+     * Moves a dragged request or folder: onto a folder, into it; onto a request, into its folder;
+     * onto empty space, to the top level.
+     */
+    private inner class MoveHandler : TransferHandler() {
+        private var dragged: VirtualFile? = null
+
+        override fun getSourceActions(c: JComponent) = MOVE
+
+        override fun createTransferable(c: JComponent): Transferable? {
+            val file = selectedNode()?.file ?: return null
+            dragged = file
+            return StringSelection(file.url)
+        }
+
+        override fun exportDone(source: JComponent, data: Transferable?, action: Int) {
+            dragged = null
+        }
+
+        override fun canImport(support: TransferSupport): Boolean {
+            if (!support.isDrop) return false
+            val file = dragged ?: return false
+            val target = dropTarget(support) ?: return false
+            return store.canMove(file, target)
+        }
+
+        override fun importData(support: TransferSupport): Boolean {
+            if (!canImport(support)) return false
+            val file = dragged ?: return false
+            val target = dropTarget(support) ?: return false
+            // Moving changes files: do it after the drop, in a write-safe moment.
+            ApplicationManager.getApplication().invokeLater({
+                withWriteIntent {
+                    if (guarded { store.move(file, target) } != null) {
+                        rebuild()
+                        select(file.url)
+                    }
+                }
+            }, project.disposed)
+            return true
+        }
+
+        private fun dropTarget(support: TransferSupport): VirtualFile? {
+            val location = support.dropLocation as? JTree.DropLocation ?: return null
+            return when (val node = location.path?.let { TreeUtil.getLastUserObject(it) as? CollectionNode }) {
+                is FolderNode -> node.file
+                is RequestNode -> node.file.parent
+                null -> root
+            }
+        }
     }
 
     private fun addChildren(parent: DefaultMutableTreeNode, dir: VirtualFile) {
@@ -221,7 +362,7 @@ private class RequestTreePanel(
 
     private fun requestNode(file: VirtualFile): RequestNode = try {
         val spec = store.load(file)
-        RequestNode(file, spec.name, spec.method, broken = false)
+        RequestNode(file, spec.name, spec.method, broken = false, url = spec.url)
     } catch (_: InvalidRequestFileException) {
         RequestNode(file, RequestFiles.nameFromFileName(file.name), "?", broken = true)
     } catch (_: IOException) {
@@ -282,6 +423,58 @@ private class RequestTreePanel(
         )?.takeIf { it.isNotBlank() } ?: return
         val parent = targetFolder(forRequest = true) ?: return
         val file = guarded { store.createRequest(parent, name) } ?: return
+        rebuild()
+        select(file.url)
+        open(file, focus = true)
+    }
+
+    private fun importCollection() {
+        val descriptor = FileChooserDescriptorFactory.createAllButJarContentsDescriptor()
+            .withTitle(SenderoBundle.message("import.chooser.title"))
+            .withDescription(SenderoBundle.message("import.chooser.description"))
+        val chosen = FileChooser.chooseFiles(descriptor, project, null)
+        if (chosen.isEmpty()) return
+        val paths = chosen.map { it.toNioPath() }
+        val collection = try {
+            ProgressManager.getInstance().runProcessWithProgressSynchronously<ImportedCollection, Exception>(
+                { CollectionImport.read(paths) },
+                SenderoBundle.message("import.progress"),
+                true,
+                project,
+            )
+        } catch (e: ImportException) {
+            Messages.showErrorDialog(project, e.message, SenderoBundle.message("import.error.title"))
+            return
+        } catch (e: IOException) {
+            Messages.showErrorDialog(project, e.message ?: e.toString(), SenderoBundle.message("import.error.title"))
+            return
+        }
+        if (collection.requests.isEmpty() && collection.environments.isEmpty()) {
+            Messages.showInfoMessage(project, SenderoBundle.message("import.empty", collection.name), SenderoBundle.message("import.error.title"))
+            return
+        }
+        val writer = CollectionWriter()
+        val (folderName, exists) = writer.destination(collection)
+        if (!CollectionImportDialog(project, collection, folderName, exists).showAndGet()) return
+        val result = guarded { writer.write(collection) } ?: return
+        rebuild()
+        select(result.folder.url)
+        val lines = mutableListOf(SenderoBundle.message("import.done", result.created, result.folder.name))
+        if (result.environmentsAdded + result.environmentsUpdated > 0) {
+            lines += SenderoBundle.message("import.done.environments", result.environmentsAdded, result.environmentsUpdated)
+        }
+        if (result.skipped.isNotEmpty()) {
+            lines += SenderoBundle.message("import.done.skipped", result.skipped.size, result.skipped.take(5).joinToString("\n"))
+        }
+        Messages.showInfoMessage(project, lines.joinToString("\n\n"), SenderoBundle.message("import.done.title"))
+    }
+
+    private fun importCurl() {
+        val imported = CurlImportDialog.ask(project) ?: return
+        val parent = targetFolder(forRequest = true) ?: return
+        val file = guarded {
+            store.createRequest(parent, imported.spec.name).also { store.save(it, imported.spec) }
+        } ?: return
         rebuild()
         select(file.url)
         open(file, focus = true)
@@ -379,8 +572,35 @@ private class RequestTreePanel(
         override fun actionPerformed(e: AnActionEvent) = newRequest()
     }
 
+    private fun importGroup() = DefaultActionGroup(SenderoBundle.message("tree.action.import"), true).apply {
+        templatePresentation.icon = AllIcons.ToolbarDecorator.Import
+        add(ImportCurlAction())
+        add(ImportCollectionAction())
+    }
+
+    private inner class ImportCollectionAction : TreeAction(SenderoBundle.message("tree.action.importCollection"), null) {
+        override fun actionPerformed(e: AnActionEvent) = importCollection()
+    }
+
+    private inner class ImportCurlAction : TreeAction(SenderoBundle.message("tree.action.importCurl"), null) {
+        override fun actionPerformed(e: AnActionEvent) = importCurl()
+    }
+
     private inner class NewFolderAction : TreeAction(SenderoBundle.message("tree.action.newFolder"), AllIcons.Actions.NewFolder) {
         override fun actionPerformed(e: AnActionEvent) = newFolder()
+    }
+
+    private inner class CopyCurlAction : TreeAction(SenderoBundle.message("tree.action.copyCurl"), null) {
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = selectedNode() is RequestNode
+        }
+
+        override fun actionPerformed(e: AnActionEvent) {
+            val node = selectedNode() as? RequestNode ?: return
+            val (spec, variables) = guarded { store.load(node.file) to EnvironmentStore.getInstance().variablesFor(node.file) } ?: return
+            val row = tree.getPathBounds(tree.selectionPath)
+            CurlClipboard.copy(spec, variables, tree, row?.let { Point(it.x + JBUI.scale(24), it.y) })
+        }
     }
 
     private inner class DuplicateAction : TreeAction(SenderoBundle.message("tree.action.duplicate"), AllIcons.Actions.Copy) {
@@ -400,6 +620,28 @@ private class RequestTreePanel(
 
         override fun actionPerformed(e: AnActionEvent) {
             selectedNode()?.let(::rename)
+        }
+    }
+
+    private inner class EnvironmentsAction : TreeAction(SenderoBundle.message("tree.action.environments"), AllIcons.General.Settings) {
+        private fun folder() = selectedNode()?.let { EnvironmentStore.getInstance().folderOf(it.file) }
+
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = folder() != null
+        }
+
+        override fun actionPerformed(e: AnActionEvent) {
+            folder()?.let { EnvironmentsDialog.showAndSave(project, it) }
+        }
+    }
+
+    private inner class CookiesAction : TreeAction(SenderoBundle.message("tree.action.cookies"), null) {
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = selectedNode() != null
+        }
+
+        override fun actionPerformed(e: AnActionEvent) {
+            selectedNode()?.let { CookiesDialog.show(project, it.file) }
         }
     }
 
