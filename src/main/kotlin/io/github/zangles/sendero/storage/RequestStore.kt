@@ -18,6 +18,7 @@ import io.github.zangles.sendero.model.RequestSpec
 import io.github.zangles.sendero.settings.SenderoSettings
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.Path
 
 /**
  * The request collection: one folder for the whole IDE (see [SenderoSettings]), outside every
@@ -39,6 +40,9 @@ class RequestStore : Disposable {
     /** System-independent path of the collection folder (it may not exist yet). */
     val rootPath: String
         get() = FileUtil.toSystemIndependentName(SenderoSettings.getInstance().collectionPath.toString())
+
+    /** The folder of a request file on disk: relative file paths in its body start there. */
+    fun baseDir(file: VirtualFile): Path? = file.parent?.let { it.fileSystem.getNioPath(it) }
 
     fun findRoot(): VirtualFile? {
         val root = LocalFileSystem.getInstance().findFileByNioFile(SenderoSettings.getInstance().collectionPath)

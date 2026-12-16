@@ -109,6 +109,8 @@ class CurlImportDialog(project: Project) : DialogWrapper(project) {
             when (spec.body.type) {
                 BodyType.NONE -> Unit
                 BodyType.FORM_URLENCODED -> parts += SenderoBundle.message("curl.summary.form", spec.body.form.size)
+                BodyType.MULTIPART -> parts += SenderoBundle.message("curl.summary.multipart", spec.body.multipart.size, spec.body.multipart.count { it.file })
+                BodyType.FILE -> parts += SenderoBundle.message("curl.summary.file", spec.body.file.substringAfterLast('/').substringAfterLast('\\'))
                 else -> parts += SenderoBundle.message("curl.summary.body", spec.body.type.id.uppercase())
             }
             when (spec.auth.type) {

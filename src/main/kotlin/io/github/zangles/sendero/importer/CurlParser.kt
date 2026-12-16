@@ -254,6 +254,9 @@ object CurlParser {
         private var head = false
         private var auth = RequestAuth()
         private var timeoutSeconds: Int? = null
+        private val multipart = mutableListOf<KeyValue>()
+        private var bodyFile: String? = null
+        private var uploadFile = false
         private val warnings = linkedSetOf<String>()
 
         fun parse(): CurlImport {
@@ -310,10 +313,8 @@ object CurlParser {
                     json = true
                     addData(value(), option)
                 }
-                "-F", "--form", "--form-string" -> {
-                    skip(value)
-                    warnings += "Multipart fields (-F) are not supported yet: they were left out"
-                }
+                "-F", "--form" -> formField(value(), literal = false)
+                "--form-string" -> formField(value(), literal = true)
                 "-G", "--get" -> get = true
                 "-I", "--head" -> head = true
                 "-u", "--user" -> {
@@ -339,7 +340,13 @@ object CurlParser {
                     if (timeoutSeconds == null) warnings += "Ignored the invalid --max-time $seconds"
                 }
                 "--url" -> positional(value())
-                "-T", "--upload-file" -> warnings += "Uploading ${value()} (-T) is not supported: left out"
+                "-T", "--upload-file" -> {
+                    val file = value()
+                    if (file == "-" || file == ".") warnings += "-T $file reads standard input: left out" else {
+                        bodyFile = file
+                        uploadFile = true
+                    }
+                }
                 "-K", "--config" -> warnings += "Config file ${value()} (-K) was not read"
                 "--unix-socket" -> warnings += "Unix socket ${value()} is not supported: left out"
                 "-k", "--insecure" -> warnings += "-k was ignored: Sendero always checks certificates (with the IDE's trusted ones)"
@@ -363,11 +370,47 @@ object CurlParser {
         }
 
         private fun addData(value: String, option: String) {
-            if (value.startsWith("@")) {
+            if (value.startsWith("@") && option == "--data-binary" && value != "16244") {
+                bodyFile = value.drop(1)
+            } else if (value.startsWith("@")) {
                 warnings += "The file ${value.drop(1)} ($option @file) was not read: paste its content in the body"
             } else {
                 data += value
             }
+        }
+
+        /**
+         * `-F name=value`, `-F name=@file;type=…` (a file; quotes allow `;` in the path) and
+         * `-F name=<file` (the file's content as a text field: imported as a file). `--form-string`
+         * takes the value as it is.
+         */
+        private fun formField(field: String, literal: Boolean) {
+            val eq = field.indexOf('=')
+            if (eq <= 0) {
+                warnings += "Ignored the form field \"$field\": it has no name=value"
+                return
+            }
+            val name = field.substring(0, eq)
+            val value = field.substring(eq + 1)
+            if (literal || (!value.startsWith("@") && !value.startsWith("<"))) {
+                multipart += KeyValue(name, value)
+                return
+            }
+            if (value.startsWith("<")) warnings += "-F $name=<file sends the file's content as a text field: imported as a file upload"
+            val rest = value.drop(1)
+            val path = if (rest.startsWith("\"")) {
+                val out = StringBuilder()
+                var i = 1
+                while (i < rest.length && rest[i] != '"') {
+                    if (rest[i] == '\\' && i + 1 < rest.length) i++
+                    out.append(rest[i++])
+                }
+                out.toString()
+            } else {
+                rest.substringBefore(';')
+            }
+            if (path == "-") warnings += "-F $name=@- reads standard input: choose the file in the Body tab"
+            multipart += KeyValue(name, if (path == "-") "" else path, file = true)
         }
 
         /** `--data-urlencode`: `name=value` encodes the value, `=value` and `value` encode it all. */
@@ -395,12 +438,22 @@ object CurlParser {
             }
             val finalMethod = method ?: when {
                 head -> "HEAD"
-                content.isNotEmpty() -> "POST"
+                uploadFile -> "PUT"
+                content.isNotEmpty() || multipart.isNotEmpty() || bodyFile != null -> "POST"
                 else -> "GET"
             }
 
             takeAuthorizationHeader()
-            val body = body(content)
+            val body = when {
+                multipart.isNotEmpty() -> {
+                    if (content.isNotEmpty()) warnings += "The command mixes -d and -F, which curl refuses: the -d data was left out"
+                    // curl sets it with the boundary; Sendero too.
+                    headers.removeAll { it.key.equals("Content-Type", ignoreCase = true) && it.value.trim().startsWith("multipart/form-data", ignoreCase = true) }
+                    RequestBody(BodyType.MULTIPART, multipart = multipart.toList())
+                }
+                bodyFile != null -> RequestBody(BodyType.FILE, file = bodyFile.orEmpty())
+                else -> body(content)
+            }
             if (json && headers.none { it.key.equals("Accept", ignoreCase = true) }) headers += KeyValue("Accept", "application/json")
             dropDefaultContentType(body.type)
 

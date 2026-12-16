@@ -16,13 +16,13 @@ class VariablesTest {
     fun `replaces variables everywhere in the request`() {
         val spec = RequestSpec(
             name = "t",
-            url = "{{api}}/facturas",
+            url = "{{api}}/invoices",
             params = listOf(KeyValue("t", "{{ token }}")),
             headers = listOf(KeyValue("Authorization", "Bearer {{token}}")),
             body = RequestBody(BodyType.JSON, """{"t":"{{token}}"}""", form = listOf(KeyValue("{{token}}", "x"))),
         )
         val resolved = Variables.resolve(spec, values)
-        assertEquals("https://api.test/api/facturas", resolved.url)
+        assertEquals("https://api.test/api/invoices", resolved.url)
         assertEquals("abc", resolved.params[0].value)
         assertEquals("Bearer abc", resolved.headers[0].value)
         assertEquals("""{"t":"abc"}""", resolved.body.content)

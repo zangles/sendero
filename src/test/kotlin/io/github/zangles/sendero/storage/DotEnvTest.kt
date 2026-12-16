@@ -23,7 +23,7 @@ class DotEnvTest {
     fun `reads a Laravel env file`() {
         val text = """
             # Application
-            APP_NAME="Facturación Gateway"
+            APP_NAME="Café Gateway"
             APP_ENV=local
             APP_KEY=base64:abc123=
             APP_DEBUG=true
@@ -46,7 +46,7 @@ class DotEnvTest {
         """.trimIndent().replace("\n", "\r\n")
 
         val env = DotEnv.parse(text)
-        assertEquals("Facturación Gateway", env["APP_NAME"])
+        assertEquals("Café Gateway", env["APP_NAME"])
         assertEquals("local", env["APP_ENV"])
         assertEquals("base64:abc123=", env["APP_KEY"])
         assertEquals("127.0.0.1", env["DB_HOST"])
@@ -54,7 +54,7 @@ class DotEnvTest {
         assertEquals("gateway", env["DB_DATABASE"])
         assertEquals("", env["EMPTY"])
         assertEquals("", env["EMPTY_COMMENT"])
-        assertEquals("Facturación Gateway", env["MAIL_FROM_NAME"])
+        assertEquals("Café Gateway", env["MAIL_FROM_NAME"])
         assertEquals("http://gateway.test/api", env["API_BASE"])
         assertEquals("line1\nline2 \"quoted\" \${APP_ENV}", env["ESCAPES"])
         assertEquals("-----BEGIN-----\nabc\n-----END-----", env["CERT"])

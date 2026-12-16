@@ -16,22 +16,22 @@ class CurlExportTest {
     @Test
     fun `post with json, bearer and query`() {
         val spec = RequestSpec(
-            name = "Crear",
+            name = "Create",
             method = "POST",
-            url = "https://gw.test/api/facturas",
+            url = "https://gw.test/api/invoices",
             params = listOf(KeyValue("tipo", "a b"), KeyValue("off", "1", enabled = false)),
             auth = RequestAuth(AuthType.BEARER, token = "abc"),
             headers = listOf(KeyValue("Accept", "application/json"), KeyValue("Host", "x"), KeyValue("X-Off", "1", enabled = false)),
-            body = RequestBody(BodyType.JSON, "{\n  \"nombre\": \"it's\"\n}"),
+            body = RequestBody(BodyType.JSON, "{\n  \"firstName\": \"it's\"\n}"),
         )
         assertEquals(
             """
-            curl 'https://gw.test/api/facturas?tipo=a%20b' \
+            curl 'https://gw.test/api/invoices?tipo=a%20b' \
               -H 'Accept: application/json' \
               -H 'Authorization: Bearer abc' \
               -H 'Content-Type: application/json' \
               --data-raw '{
-              "nombre": "it'\''s"
+              "firstName": "it'\''s"
             }'
             """.trimIndent(),
             CurlExport.toCurl(spec),
@@ -44,14 +44,14 @@ class CurlExportTest {
         assertEquals("curl --head 'http://x.test'", CurlExport.toCurl(RequestSpec(name = "p", method = "HEAD", url = "http://x.test")))
         assertEquals("curl -X DELETE 'http://x.test/1'", CurlExport.toCurl(RequestSpec(name = "p", method = "DELETE", url = "http://x.test/1")))
         assertEquals(
-            "curl -X PUT 'http://x.test/login' \\\n  -u 'ana:se:creto' \\\n  -H 'Content-Type: application/x-www-form-urlencoded' \\\n  --data-raw 'user=ana&clave=a%26b'",
+            "curl -X PUT 'http://x.test/login' \\\n  -u 'alice:hun:ter2' \\\n  -H 'Content-Type: application/x-www-form-urlencoded' \\\n  --data-raw 'user=alice&passkey=a%26b'",
             CurlExport.toCurl(
                 RequestSpec(
                     name = "p",
                     method = "PUT",
                     url = "http://x.test/login",
-                    auth = RequestAuth(AuthType.BASIC, username = "ana", password = "se:creto"),
-                    body = RequestBody(BodyType.FORM_URLENCODED, form = listOf(KeyValue("user", "ana"), KeyValue("clave", "a&b"))),
+                    auth = RequestAuth(AuthType.BASIC, username = "alice", password = "hun:ter2"),
+                    body = RequestBody(BodyType.FORM_URLENCODED, form = listOf(KeyValue("user", "alice"), KeyValue("passkey", "a&b"))),
                 ),
             ),
         )
@@ -65,11 +65,11 @@ class CurlExportTest {
     @Test
     fun `importing the export gives the request back`() {
         val spec = RequestSpec(
-            name = "facturas",
+            name = "invoices",
             method = "PATCH",
-            url = "https://gw.test/api/facturas",
+            url = "https://gw.test/api/invoices",
             params = listOf(KeyValue("page", "2")),
-            auth = RequestAuth(AuthType.BASIC, username = "ana", password = "x'y"),
+            auth = RequestAuth(AuthType.BASIC, username = "alice", password = "x'y"),
             headers = listOf(KeyValue("Accept", "application/json"), KeyValue("X-Trace", "1")),
             body = RequestBody(BodyType.JSON, """{"a": "b"}"""),
         )

@@ -29,11 +29,16 @@ object Variables {
 
     /** Every variable name in what the request sends: URL, enabled params and headers, the auth and body in use. */
     fun namesIn(spec: RequestSpec): List<String> {
-        val rows = spec.params + spec.headers + if (spec.body.type == BodyType.FORM_URLENCODED) spec.body.form else emptyList()
+        val rows = spec.params + spec.headers + when (spec.body.type) {
+            BodyType.FORM_URLENCODED -> spec.body.form
+            BodyType.MULTIPART -> spec.body.multipart
+            else -> emptyList()
+        }
         val texts = buildList {
             add(spec.url)
             rows.filter { it.enabled }.forEach { add(it.key); add(it.value) }
             if (spec.body.type in setOf(BodyType.JSON, BodyType.XML, BodyType.TEXT)) add(spec.body.content)
+            if (spec.body.type == BodyType.FILE) add(spec.body.file)
             when (spec.auth.type) {
                 AuthType.BEARER -> add(spec.auth.token)
                 AuthType.BASIC -> addAll(listOf(spec.auth.username, spec.auth.password))
@@ -59,7 +64,12 @@ object Variables {
             params = r(spec.params),
             headers = r(spec.headers),
             auth = spec.auth.copy(token = r(spec.auth.token), username = r(spec.auth.username), password = r(spec.auth.password)),
-            body = spec.body.copy(content = r(spec.body.content), form = r(spec.body.form)),
+            body = spec.body.copy(
+                content = r(spec.body.content),
+                form = r(spec.body.form),
+                multipart = r(spec.body.multipart),
+                file = r(spec.body.file),
+            ),
         )
     }
 

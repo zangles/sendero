@@ -130,6 +130,8 @@ object BrunoImporter {
                 "xml" -> RequestBody(BodyType.XML, data?.toString().orEmpty())
                 "text" -> RequestBody(BodyType.TEXT, data?.toString().orEmpty())
                 "form-urlencoded" -> RequestBody(BodyType.FORM_URLENCODED, form = rows(data))
+                "multipart-form" -> RequestBody(BodyType.MULTIPART, multipart = multipartRows(data))
+                "file" -> RequestBody(BodyType.FILE, file = filePath(data))
                 else -> {
                     warnings.count("Bodies of type $type are not supported yet: left out", name)
                     RequestBody()
@@ -184,6 +186,22 @@ object BrunoImporter {
         private fun rows(value: Any?): List<KeyValue> = (value as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().map(::row)
 
         private fun row(map: Map<*, *>) = KeyValue(map.str("name"), map.str("value"), enabled = map.str("disabled") != "true" && map.str("enabled") != "false")
+
+        /** Multipart fields; a file field may hold several paths (one row each). */
+        private fun multipartRows(value: Any?): List<KeyValue> =
+            (value as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().flatMap { map ->
+                val base = row(map)
+                if (map.str("type") != "file") return@flatMap listOf(base)
+                val paths = (map["value"] as? List<*>)?.map { it.toString() } ?: listOf(map.str("value"))
+                paths.map { base.copy(value = importedPath(it, root), file = true) }
+            }
+
+        /** The selected file of a file body (Bruno keeps a list and marks one). */
+        private fun filePath(value: Any?): String {
+            val items = (value as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+            val chosen = items.firstOrNull { it.str("selected") != "false" } ?: items.firstOrNull()
+            return chosen?.let { importedPath(it.str("filePath").ifEmpty { it.str("value") }, root) }.orEmpty()
+        }
     }
 
     // ---- classic .bru format
@@ -256,11 +274,27 @@ object BrunoImporter {
             "xml" -> RequestBody(BodyType.XML, bru.text("body:xml").orEmpty())
             "text" -> RequestBody(BodyType.TEXT, bru.text("body:text").orEmpty())
             "formUrlEncoded" -> RequestBody(BodyType.FORM_URLENCODED, form = bru.dict("body:form-urlencoded"))
+            "multipartForm" -> RequestBody(
+                BodyType.MULTIPART,
+                multipart = bru.dict("body:multipart-form").flatMap { row ->
+                    val paths = fileRefs(row.value) ?: return@flatMap listOf(row)
+                    paths.map { row.copy(value = importedPath(it, root), file = true) }
+                },
+            )
+            "file" -> RequestBody(
+                BodyType.FILE,
+                file = bru.dict("body:file").let { rows -> rows.firstOrNull { it.enabled } ?: rows.firstOrNull() }
+                    ?.let { fileRefs(it.value)?.firstOrNull() }?.let { importedPath(it, root) }.orEmpty(),
+            )
             else -> {
                 warnings.count("Bodies of type $mode are not supported yet: left out", name)
                 RequestBody()
             }
         }
+
+        /** The paths of `@file(a.png|b.png) @contentType(…)`, or null when the value is not a file. */
+        private fun fileRefs(value: String): List<String>? =
+            Regex("""^@file\((.*?)\)""").find(value.trim())?.groupValues?.get(1)?.split('|')?.map { it.trim() }?.filter { it.isNotEmpty() }
 
         private fun auth(mode: String, bru: BruFile, where: String): ImportedAuth = when (mode) {
             "inherit" -> ImportedAuth.Inherit

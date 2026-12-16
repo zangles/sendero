@@ -64,14 +64,14 @@ class RequestSenderTest {
                 method = "POST",
                 url = "$base/echo",
                 params = listOf(KeyValue("q", "a b")),
-                body = RequestBody(BodyType.JSON, """{"estado":"pagada"}"""),
+                body = RequestBody(BodyType.JSON, """{"status":"paid"}"""),
             ),
         ).result.get(10, TimeUnit.SECONDS)
 
         assertEquals(201, response.statusCode)
         assertEquals("yes", response.header("x-seen"))
         assertEquals(
-            listOf("POST", "/echo?q=a%20b", "application/json", """{"estado":"pagada"}"""),
+            listOf("POST", "/echo?q=a%20b", "application/json", """{"status":"paid"}"""),
             response.text().lines(),
         )
         assertTrue(response.durationMs >= 0)
@@ -82,12 +82,12 @@ class RequestSenderTest {
         val response = sender.send(
             RequestSpec(
                 name = "t", method = "POST", url = "$base/echo",
-                body = RequestBody(BodyType.FORM_URLENCODED, form = listOf(KeyValue("nombre", "José Pérez"), KeyValue("a", "1&2"))),
+                body = RequestBody(BodyType.FORM_URLENCODED, form = listOf(KeyValue("firstName", "José Pérez"), KeyValue("a", "1&2"))),
             ),
         ).result.get(10, TimeUnit.SECONDS)
         val lines = response.text().lines()
         assertEquals("application/x-www-form-urlencoded", lines[2])
-        assertEquals("nombre=Jos%C3%A9+P%C3%A9rez&a=1%262", lines[3])
+        assertEquals("firstName=Jos%C3%A9+P%C3%A9rez&a=1%262", lines[3])
     }
 
     @Test

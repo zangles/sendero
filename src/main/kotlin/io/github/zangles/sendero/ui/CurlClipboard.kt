@@ -13,15 +13,16 @@ import io.github.zangles.sendero.http.Variables
 import io.github.zangles.sendero.model.RequestSpec
 import java.awt.Point
 import java.awt.datatransfer.StringSelection
+import java.nio.file.Path
 import javax.swing.JComponent
 
 /** "Copy as cURL": the request with the active environment's values, to the clipboard. */
 object CurlClipboard {
 
     /** Copies [spec] as curl; says so, or why not, in a balloon over [anchor]. Returns the command, or null. */
-    fun copy(spec: RequestSpec, variables: Map<String, String>, anchor: JComponent, at: Point? = null): String? {
+    fun copy(spec: RequestSpec, variables: Map<String, String>, baseDir: Path?, anchor: JComponent, at: Point? = null): String? {
         val command = try {
-            CurlExport.toCurl(Variables.resolve(spec, variables))
+            CurlExport.toCurl(Variables.resolve(spec, variables), baseDir)
         } catch (e: RequestBuildException) {
             balloon(anchor, at, SenderoBundle.message("curl.copy.error", e.message ?: ""), MessageType.ERROR)
             return null

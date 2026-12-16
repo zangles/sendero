@@ -9,7 +9,7 @@ class RequestFilesTest {
 
     @Test
     fun `sanitize replaces characters Windows rejects`() {
-        assertEquals("GET -api-facturas-page=1", RequestFiles.sanitize("GET /api/facturas?page=1"))
+        assertEquals("GET -api-invoices-page=1", RequestFiles.sanitize("GET /api/invoices?page=1"))
         assertEquals("a-b-c", RequestFiles.sanitize("a:b*c"))
         assertEquals("trailing", RequestFiles.sanitize("  trailing.. "))
         assertEquals("request", RequestFiles.sanitize("   "))

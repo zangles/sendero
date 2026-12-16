@@ -19,12 +19,12 @@ class HttpRequestFactoryTest {
     @Test
     fun `url gets a scheme and encoded params`() {
         assertEquals(
-            "http://localhost:8000/api/facturas?q=a%20b&estado=pagada&flag&nombre=Jos%C3%A9&r=a%26b%3Dc",
+            "http://localhost:8000/api/invoices?q=a%20b&status=paid&flag&firstName=Jos%C3%A9&r=a%26b%3Dc",
             HttpRequestFactory.buildUri(
                 spec(
-                    "localhost:8000/api/facturas",
-                    KeyValue("q", "a b"), KeyValue("estado", "pagada"), KeyValue("off", "x", enabled = false),
-                    KeyValue("flag", ""), KeyValue("nombre", "José"), KeyValue("r", "a&b=c"),
+                    "localhost:8000/api/invoices",
+                    KeyValue("q", "a b"), KeyValue("status", "paid"), KeyValue("off", "x", enabled = false),
+                    KeyValue("flag", ""), KeyValue("firstName", "José"), KeyValue("r", "a&b=c"),
                 ),
             ).toString(),
         )
@@ -70,8 +70,8 @@ class HttpRequestFactoryTest {
 
         assertEquals("Bearer abc", authHeader(RequestAuth(AuthType.BEARER, token = " abc ")).request.headers().firstValue("Authorization").get())
         assertEquals(
-            "Basic am9zw6k6c2VjcmV0bw==", // base64("josé:secreto") in UTF-8
-            authHeader(RequestAuth(AuthType.BASIC, username = "josé", password = "secreto")).request.headers().firstValue("Authorization").get(),
+            "Basic am9zw6k6aHVudGVyMg==", // base64("josé:hunter2") in UTF-8
+            authHeader(RequestAuth(AuthType.BASIC, username = "josé", password = "hunter2")).request.headers().firstValue("Authorization").get(),
         )
         assertFalse(authHeader(RequestAuth(AuthType.BEARER, token = "")).request.headers().firstValue("Authorization").isPresent)
         assertFalse(authHeader(RequestAuth(AuthType.NONE, token = "kept")).request.headers().firstValue("Authorization").isPresent)

@@ -2,13 +2,17 @@ package io.github.zangles.sendero.http
 
 import io.github.zangles.sendero.model.AuthType
 import io.github.zangles.sendero.model.BodyType
+import io.github.zangles.sendero.model.KeyValue
 import io.github.zangles.sendero.model.RequestAuth
 import io.github.zangles.sendero.model.RequestSpec
+import java.io.FileNotFoundException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpRequest
+import java.nio.file.Path
 import java.time.Duration
 import java.util.Base64
+import java.util.UUID
 
 /** The request is not complete enough to be sent; [message] says why, for the user. */
 class RequestBuildException(message: String) : Exception(message)
@@ -25,11 +29,12 @@ object HttpRequestFactory {
     private val SCHEME = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*://""")
 
     @Throws(RequestBuildException::class)
-    fun build(spec: RequestSpec, timeout: Duration? = null): BuiltRequest {
+    fun build(spec: RequestSpec, timeout: Duration? = null, baseDir: Path? = null): BuiltRequest {
         val uri = buildUri(spec)
         val builder = HttpRequest.newBuilder(uri)
         timeout?.let(builder::timeout)
         val warnings = mutableListOf<String>()
+        val body = body(spec, baseDir)
 
         val headers = spec.headers.filter { it.enabled && it.key.isNotBlank() }
         checkVariables(headers.flatMap { listOf(it.key, it.value) })
@@ -37,6 +42,13 @@ object HttpRequestFactory {
             val name = header.key.trim()
             if (name.lowercase() in RESTRICTED_HEADERS) {
                 warnings += "The $name header is set by the HTTP client and was not sent"
+                continue
+            }
+            // A multipart body only works with its own boundary in the Content-Type.
+            if (body.multipart && name.equals("Content-Type", ignoreCase = true)) {
+                if (!header.value.trim().startsWith("multipart/form-data", ignoreCase = true)) {
+                    warnings += "The Content-Type header was replaced by multipart/form-data: the body is multipart"
+                }
                 continue
             }
             try {
@@ -56,9 +68,9 @@ object HttpRequestFactory {
             }
         }
 
-        val (publisher, contentType) = body(spec)
-        if (contentType != null && !hasHeader("Content-Type")) builder.header("Content-Type", contentType)
-        builder.method(spec.method.trim().uppercase().ifEmpty { "GET" }, publisher)
+        val userContentType = !body.multipart && hasHeader("Content-Type")
+        if (body.contentType != null && !userContentType) builder.header("Content-Type", body.contentType)
+        builder.method(spec.method.trim().uppercase().ifEmpty { "GET" }, body.publisher)
         return BuiltRequest(builder.build(), warnings)
     }
 
@@ -88,17 +100,69 @@ object HttpRequestFactory {
         return uri
     }
 
-    private fun body(spec: RequestSpec): Pair<HttpRequest.BodyPublisher, String?> {
-        val (text, contentType) = bodyText(spec) ?: return HttpRequest.BodyPublishers.noBody() to null
-        return HttpRequest.BodyPublishers.ofString(text, Charsets.UTF_8) to contentType
+    private class Body(val publisher: HttpRequest.BodyPublisher, val contentType: String?, val multipart: Boolean = false)
+
+    @Throws(RequestBuildException::class)
+    private fun body(spec: RequestSpec, baseDir: Path?): Body {
+        val body = spec.body
+        return when (body.type) {
+            BodyType.MULTIPART -> multipart(body.multipart, baseDir)
+            BodyType.FILE -> {
+                checkVariables(listOf(body.file))
+                val file = BodyFiles.resolve(body.file, baseDir)
+                Body(ofFile(file), BodyFiles.contentType(file))
+            }
+            else -> {
+                val (text, contentType) = bodyText(spec) ?: return Body(HttpRequest.BodyPublishers.noBody(), null)
+                Body(HttpRequest.BodyPublishers.ofString(text, Charsets.UTF_8), contentType)
+            }
+        }
     }
 
-    /** The body as sent (form fields encoded) and its default Content-Type; null when there is none. */
+    /** The enabled multipart fields that are sent: the ones with a name. */
+    fun multipartFields(fields: List<KeyValue>): List<KeyValue> = fields.filter { it.enabled && it.key.isNotBlank() }
+
+    /** A `multipart/form-data` body (RFC 7578); files are streamed, not loaded in memory. */
+    @Throws(RequestBuildException::class)
+    private fun multipart(rows: List<KeyValue>, baseDir: Path?): Body {
+        val fields = multipartFields(rows)
+        checkVariables(fields.flatMap { listOf(it.key, it.value) })
+        val boundary = "----SenderoBoundary" + UUID.randomUUID().toString().replace("-", "")
+        val parts = mutableListOf<HttpRequest.BodyPublisher>()
+        fun text(s: String) = HttpRequest.BodyPublishers.ofString(s, Charsets.UTF_8)
+        for (field in fields) {
+            val name = dispositionValue(field.key.trim())
+            if (field.file) {
+                val file = BodyFiles.resolve(field.value, baseDir)
+                parts += text(
+                    "--$boundary\r\nContent-Disposition: form-data; name=\"$name\"; filename=\"${dispositionValue(file.fileName.toString())}\"\r\n" +
+                        "Content-Type: ${BodyFiles.contentType(file)}\r\n\r\n",
+                )
+                parts += ofFile(file)
+                parts += text("\r\n")
+            } else {
+                parts += text("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n${field.value}\r\n")
+            }
+        }
+        parts += text("--$boundary--\r\n")
+        return Body(HttpRequest.BodyPublishers.concat(*parts.toTypedArray()), "multipart/form-data; boundary=$boundary", multipart = true)
+    }
+
+    /** Quotes and line breaks escaped as browsers do in `name="…"` and `filename="…"`. */
+    private fun dispositionValue(text: String) = text.replace("\"", "%22").replace("\r", "%0D").replace("\n", "%0A")
+
+    private fun ofFile(file: Path): HttpRequest.BodyPublisher = try {
+        HttpRequest.BodyPublishers.ofFile(file)
+    } catch (_: FileNotFoundException) {
+        throw RequestBuildException("File not found: $file")
+    }
+
+    /** The body as sent (form fields encoded) and its default Content-Type; null when there is none or it is not text (multipart, file). */
     @Throws(RequestBuildException::class)
     fun bodyText(spec: RequestSpec): Pair<String, String>? {
         val body = spec.body
         return when (body.type) {
-            BodyType.NONE -> null
+            BodyType.NONE, BodyType.MULTIPART, BodyType.FILE -> null
             BodyType.FORM_URLENCODED -> {
                 val fields = body.form.filter { it.enabled && it.key.isNotEmpty() }
                 checkVariables(fields.flatMap { listOf(it.key, it.value) })

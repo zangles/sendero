@@ -7,6 +7,8 @@ data class KeyValue(
     val enabled: Boolean = true,
     /** Environment variables only: the value lives in the IDE's password store, never in a file. */
     val secret: Boolean = false,
+    /** Multipart fields only: [value] is the path of a file to upload (absolute, or relative to the request file). */
+    val file: Boolean = false,
 )
 
 enum class BodyType(val id: String) {
@@ -14,7 +16,11 @@ enum class BodyType(val id: String) {
     JSON("json"),
     XML("xml"),
     TEXT("text"),
-    FORM_URLENCODED("form-urlencoded");
+    FORM_URLENCODED("form-urlencoded"),
+    MULTIPART("multipart"),
+
+    /** The contents of a file, as they are (an image, a PDF, a ZIP…). */
+    FILE("file");
 
     companion object {
         /** Unknown or missing ids fall back to [NONE] so a hand-edited file still opens. */
@@ -23,13 +29,17 @@ enum class BodyType(val id: String) {
 }
 
 /**
- * The request body. [content] (raw types) and [form] (form-urlencoded) are both kept, so switching
- * the type back and forth in the editor does not lose what was typed, as in Postman.
+ * The request body. [content] (raw types), [form] (form-urlencoded), [multipart] (text and file
+ * fields) and [file] (a file sent as the body) are all kept, so switching the type back and forth
+ * in the editor does not lose what was typed, as in Postman. File paths are absolute, or relative
+ * to the folder of the request file, and may use variables.
  */
 data class RequestBody(
     val type: BodyType = BodyType.NONE,
     val content: String = "",
     val form: List<KeyValue> = emptyList(),
+    val multipart: List<KeyValue> = emptyList(),
+    val file: String = "",
 )
 
 enum class AuthType(val id: String) {

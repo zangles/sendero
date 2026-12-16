@@ -66,7 +66,7 @@ class VariableSuggestionsTest {
         assertEquals("json", ResponseFiles.extension("application/json; charset=utf-8"))
         assertEquals("txt", ResponseFiles.extension(null))
         assertEquals("bin", ResponseFiles.extension("application/octet-stream"))
-        assertEquals("42.json", ResponseFiles.defaultName(URI("http://x.test/api/facturas/42"), "json"))
+        assertEquals("42.json", ResponseFiles.defaultName(URI("http://x.test/api/invoices/42"), "json"))
         assertEquals("reporte.pdf", ResponseFiles.defaultName(URI("http://x.test/reporte.pdf"), "bin"))
         assertEquals("response.txt", ResponseFiles.defaultName(URI("http://x.test"), "txt"))
     }

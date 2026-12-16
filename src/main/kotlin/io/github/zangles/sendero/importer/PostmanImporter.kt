@@ -48,10 +48,11 @@ object PostmanImporter {
             }
         }
         val (file, json) = collection ?: throw ImportException("Choose the collection's JSON export (Export > Collection v2.1); environments may come along")
-        return Reader(json, environmentFiles).read(file.name.removeSuffix(".json"))
+        return Reader(json, environmentFiles, file.parent).read(file.name.removeSuffix(".json"))
     }
 
-    private class Reader(private val collection: JsonObject, private val environmentFiles: List<JsonObject>) {
+    /** [base]: where relative file paths start (the export's folder; Postman uses its working directory, unknown here). */
+    private class Reader(private val collection: JsonObject, private val environmentFiles: List<JsonObject>, private val base: Path?) {
         private val warnings = ImportWarnings()
         private val requests = mutableListOf<ImportedRequest>()
 
@@ -110,6 +111,12 @@ object PostmanImporter {
                 if (type == BodyType.NONE) RequestBody() else RequestBody(type, content)
             }
             "urlencoded" -> RequestBody(BodyType.FORM_URLENCODED, form = rows(body.arr("urlencoded")))
+            "formdata" -> RequestBody(BodyType.MULTIPART, multipart = formData(body.arr("formdata"), name))
+            "file" -> {
+                val src = body.obj("file").str("src")
+                if (src.isEmpty()) warnings.count("File bodies without a file: choose it in the Body tab", name)
+                RequestBody(BodyType.FILE, file = importedPath(src, base))
+            }
             else -> {
                 warnings.count("Bodies of type $mode are not supported yet: left out", name)
                 RequestBody()
@@ -170,7 +177,7 @@ object PostmanImporter {
                 params = map(spec.params),
                 headers = map(spec.headers),
                 auth = spec.auth.copy(token = map(spec.auth.token), username = map(spec.auth.username), password = map(spec.auth.password)),
-                body = spec.body.copy(content = map(spec.body.content), form = map(spec.body.form)),
+                body = spec.body.copy(content = map(spec.body.content), form = map(spec.body.form), multipart = map(spec.body.multipart)),
             )
         }
 
@@ -178,6 +185,19 @@ object PostmanImporter {
         private fun description(element: JsonElement?): String = when (element) {
             is JsonObject -> element.str("content")
             else -> element.asStringOrEmpty()
+        }
+
+        /** form-data fields; a file field may list several files (one row each). */
+        private fun formData(array: JsonArray, name: String): List<KeyValue> = array.filterIsInstance<JsonObject>().flatMap { field ->
+            val enabled = field.get("disabled")?.asBooleanOrNull() != true
+            if (field.str("type") != "file") return@flatMap listOf(KeyValue(field.str("key"), field.str("value"), enabled))
+            val paths = when (val src = field.get("src")) {
+                is JsonArray -> src.map { it.asStringOrEmpty() }.filter { it.isNotEmpty() }
+                null, is com.google.gson.JsonNull -> emptyList()
+                else -> listOf(src.asStringOrEmpty()).filter { it.isNotEmpty() }
+            }
+            if (paths.isEmpty()) warnings.count("File fields without a file: choose them in the Body tab", name)
+            paths.ifEmpty { listOf("") }.map { KeyValue(field.str("key"), importedPath(it, base), enabled, file = true) }
         }
 
         private fun rows(array: JsonArray): List<KeyValue> = array.filterIsInstance<JsonObject>().map {

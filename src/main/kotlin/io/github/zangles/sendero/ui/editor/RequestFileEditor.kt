@@ -137,7 +137,12 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
         valueSuggestions = HeaderSuggestions::valuesFor,
         variables = ::variableSuggestions,
     ) { formChanged() }
-    private val bodyPanel = BodyPanel(project, ::variableSuggestions) { formChanged() }
+    private val bodyPanel = BodyPanel(
+        project,
+        ::variableSuggestions,
+        baseDir = { RequestStore.getInstance().baseDir(file) },
+        collectionRoot = { RequestStore.getInstance().findRoot()?.let { it.fileSystem.getNioPath(it) } },
+    ) { formChanged() }
     private val authPanel = AuthPanel(::variableSuggestions) { formChanged() }
     private val docsPanel = DocsPanel(project) { formChanged() }
     private val settingsPanel = RequestSettingsPanel(onManageCookies = { withWriteIntent { CookiesDialog.show(project, file); refreshCookies() } }) { formChanged() }
@@ -309,7 +314,7 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
             responsePanel.showMessage(SenderoBundle.message("env.error.invalid", e.message ?: ""), isError = true)
             return
         }
-        CurlClipboard.copy(current, variables, copyCurlButton)
+        CurlClipboard.copy(current, variables, RequestStore.getInstance().baseDir(file), copyCurlButton)
     }
 
     private fun send() {
@@ -320,7 +325,7 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
         save()
 
         val request = try {
-            SenderoHttpService.getInstance().sender(CookiesDialog.jarFor(file)).send(current, EnvironmentStore.getInstance().variablesFor(file), timeout())
+            SenderoHttpService.getInstance().sender(CookiesDialog.jarFor(file)).send(current, EnvironmentStore.getInstance().variablesFor(file), timeout(), RequestStore.getInstance().baseDir(file))
         } catch (e: RequestBuildException) {
             responsePanel.showMessage(e.message.orEmpty(), isError = true)
             return

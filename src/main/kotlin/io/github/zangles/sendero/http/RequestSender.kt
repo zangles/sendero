@@ -11,6 +11,7 @@ import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
 import java.nio.channels.UnresolvedAddressException
 import java.nio.charset.Charset
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
@@ -52,10 +53,13 @@ class InFlightRequest(val result: CompletableFuture<ResponseData>, private val o
 /** Sends requests with a `java.net.http` client. Pure: the IDE wiring lives in [SenderoHttpService]. */
 class RequestSender(private val client: HttpClient) {
 
-    /** Sends [spec] with its variables resolved; [timeout] is the wait for the response (null: no limit). */
+    /**
+     * Sends [spec] with its variables resolved; [timeout] is the wait for the response (null: no
+     * limit); relative file paths in the body start at [baseDir], the folder of the request file.
+     */
     @Throws(RequestBuildException::class)
-    fun send(spec: RequestSpec, variables: Map<String, String> = emptyMap(), timeout: Duration? = null): InFlightRequest {
-        val built = HttpRequestFactory.build(Variables.resolve(spec, variables), timeout)
+    fun send(spec: RequestSpec, variables: Map<String, String> = emptyMap(), timeout: Duration? = null, baseDir: Path? = null): InFlightRequest {
+        val built = HttpRequestFactory.build(Variables.resolve(spec, variables), timeout, baseDir)
         val started = System.nanoTime()
         val call = client.sendAsync(built.request, HttpResponse.BodyHandlers.ofByteArray())
         val result = call.thenApply { response ->

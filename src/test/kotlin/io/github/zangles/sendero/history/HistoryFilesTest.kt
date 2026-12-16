@@ -20,7 +20,7 @@ class HistoryFilesTest {
     private fun entry(name: String, second: Long, status: Int? = 200) = HistoryEntry(
         id = "",
         time = Instant.ofEpochSecond(1_800_000_000 + second),
-        requestPath = "gateway/Tarjeta/$name.request.yaml",
+        requestPath = "gateway/Card/$name.request.yaml",
         environment = "Local",
         spec = RequestSpec(name, "POST", "{{baseUrl}}/x", headers = listOf(KeyValue("Authorization", "Bearer {{token}}")), body = RequestBody(BodyType.JSON, "{\n  \"a\": 1\n}")),
         url = "http://gw.test/x",

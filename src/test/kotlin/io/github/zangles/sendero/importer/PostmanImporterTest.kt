@@ -28,31 +28,31 @@ class PostmanImporterTest {
         	"variable": [ { "key": "baseUrl", "value": "http://localhost" }, { "key": "version", "value": 2 } ],
         	"item": [
         		{
-        			"name": "Facturas",
+        			"name": "Invoices",
         			"item": [
         				{
-        					"name": "Ver factura",
+        					"name": "View invoice",
         					"event": [ { "listen": "test", "script": { "exec": [ "pm.test('ok', () => {})" ] } } ],
         					"request": {
         						"method": "GET",
         						"header": [ { "key": "X-Id", "value": "{{${'$'}guid}}" }, { "key": "X-Off", "value": "1", "disabled": true } ],
         						"url": {
-        							"raw": "{{baseUrl}}/facturas/:id?expand=items&debug=1",
+        							"raw": "{{baseUrl}}/invoices/:id?expand=items&debug=1",
         							"host": [ "{{baseUrl}}" ],
-        							"path": [ "facturas", ":id" ],
+        							"path": [ "invoices", ":id" ],
         							"query": [ { "key": "expand", "value": "items" }, { "key": "debug", "value": "1", "disabled": true } ],
         							"variable": [ { "key": "id", "value": "42" } ]
         						}
         					}
         				},
         				{
-        					"name": "Crear factura",
+        					"name": "Create invoice",
         					"request": {
         						"auth": { "type": "noauth" },
         						"method": "POST",
         						"header": [],
         						"body": { "mode": "raw", "raw": "{\"total\": 10}", "options": { "raw": { "language": "json" } } },
-        						"url": "{{baseUrl}}/facturas"
+        						"url": "{{baseUrl}}/invoices"
         					}
         				}
         			]
@@ -60,15 +60,15 @@ class PostmanImporterTest {
         		{
         			"name": "Login",
         			"request": {
-        				"auth": { "type": "basic", "basic": { "username": "ana", "password": "{{${'$'}randomPassword}}" } },
+        				"auth": { "type": "basic", "basic": { "username": "alice", "password": "{{${'$'}randomPassword}}" } },
         				"method": "POST",
         				"body": { "mode": "urlencoded", "urlencoded": [ { "key": "grant", "value": "password" } ] },
         				"url": { "raw": "{{baseUrl}}/login" }
         			}
         		},
         		{
-        			"name": "Subir",
-        			"request": { "method": "POST", "body": { "mode": "formdata", "formdata": [] }, "url": "{{baseUrl}}/subir" }
+        			"name": "Upload",
+        			"request": { "method": "POST", "body": { "mode": "formdata", "formdata": [ { "key": "firstName", "value": "Alice", "type": "text" }, { "key": "photo", "type": "file", "src": "/home/alice/photo.jpg" }, { "key": "docs[]", "type": "file", "src": ["a.pdf", "sub/b.pdf"], "disabled": true }, { "key": "empty", "type": "file", "src": null } ] }, "url": "{{baseUrl}}/upload" }
         		}
         	]
         }
@@ -83,24 +83,35 @@ class PostmanImporterTest {
         val result = PostmanImporter.import(listOf(json("gateway.postman_collection.json", collection), env))
         assertEquals("Gateway", result.name)
 
-        val ver = result.requests.single { it.spec.name == "Ver factura" }
-        assertEquals(listOf("Facturas"), ver.folders)
-        with(ver.spec) {
-            assertEquals("{{baseUrl}}/facturas/42", url)
+        val view = result.requests.single { it.spec.name == "View invoice" }
+        assertEquals(listOf("Invoices"), view.folders)
+        with(view.spec) {
+            assertEquals("{{baseUrl}}/invoices/42", url)
             assertEquals(listOf(KeyValue("expand", "items"), KeyValue("debug", "1", enabled = false)), params)
             assertEquals(listOf(KeyValue("X-Id", "{{${'$'}uuid}}"), KeyValue("X-Off", "1", enabled = false)), headers)
             assertEquals(RequestAuth(AuthType.BEARER, token = "{{token}}"), auth) // from the collection
         }
-        val crear = result.requests.single { it.spec.name == "Crear factura" }.spec
-        assertEquals(RequestAuth(), crear.auth)
-        assertEquals(BodyType.JSON, crear.body.type)
-        assertEquals("{{baseUrl}}/facturas", crear.url)
+        val create = result.requests.single { it.spec.name == "Create invoice" }.spec
+        assertEquals(RequestAuth(), create.auth)
+        assertEquals(BodyType.JSON, create.body.type)
+        assertEquals("{{baseUrl}}/invoices", create.url)
 
         val login = result.requests.single { it.spec.name == "Login" }
         assertEquals(emptyList<String>(), login.folders)
-        assertEquals(RequestAuth(AuthType.BASIC, username = "ana", password = "{{${'$'}randomPassword}}"), login.spec.auth)
+        assertEquals(RequestAuth(AuthType.BASIC, username = "alice", password = "{{${'$'}randomPassword}}"), login.spec.auth)
         assertEquals(listOf(KeyValue("grant", "password")), login.spec.body.form)
-        assertEquals(BodyType.NONE, result.requests.single { it.spec.name == "Subir" }.spec.body.type)
+        val base = dir.toString().replace('\\', '/')
+        assertEquals(
+            listOf(
+                KeyValue("firstName", "Alice"),
+                // Absolute on Linux and macOS; on Windows, from the root of the drive.
+                KeyValue("photo", dir.resolve("/home/alice/photo.jpg").normalize().toString().replace('\\', '/'), file = true),
+                KeyValue("docs[]", "$base/a.pdf", enabled = false, file = true),
+                KeyValue("docs[]", "$base/sub/b.pdf", enabled = false, file = true),
+                KeyValue("empty", "", file = true),
+            ),
+            result.requests.single { it.spec.name == "Upload" }.spec.body.multipart,
+        )
 
         // Collection variables fill what the environment does not set.
         assertEquals(
@@ -108,7 +119,7 @@ class PostmanImporterTest {
             result.environments,
         )
         val warnings = result.warnings.joinToString("\n")
-        assertTrue("tests" in warnings && "formdata" in warnings && "randomPassword" in warnings && "token" in warnings, warnings)
+        assertTrue("tests" in warnings && "File fields without a file" in warnings && "randomPassword" in warnings && "token" in warnings, warnings)
     }
 
     @Test

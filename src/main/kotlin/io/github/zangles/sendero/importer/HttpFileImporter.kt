@@ -63,7 +63,7 @@ object HttpFileImporter {
         val requests = mutableListOf<ImportedRequest>()
         val fileVariables = linkedMapOf<String, String>()
         for ((folders, file) in files) {
-            val parsed = parse(file.readText(), warnings)
+            val parsed = parse(file.readText(), warnings, file.parent)
             requests += parsed.requests.map { ImportedRequest(folders, it) }
             parsed.variables.forEach { (name, value) -> fileVariables.putIfAbsent(name, value) }
         }
@@ -75,13 +75,14 @@ object HttpFileImporter {
     /** The requests of one file and its `@name = value` variables (REST Client). */
     internal class ParsedFile(val requests: List<RequestSpec>, val variables: Map<String, String>)
 
-    internal fun parse(text: String, warnings: ImportWarnings = ImportWarnings()): ParsedFile {
+    /** [base]: where relative file paths (`< ./file`) start, the folder of the `.http` file. */
+    internal fun parse(text: String, warnings: ImportWarnings = ImportWarnings(), base: Path? = null): ParsedFile {
         val requests = mutableListOf<RequestSpec>()
         val variables = linkedMapOf<String, String>()
         var title = ""
         val block = mutableListOf<String>()
         fun flush() {
-            request(block, title, variables, warnings)?.let { requests += it }
+            request(block, title, variables, warnings, base)?.let { requests += it }
             block.clear()
         }
         for (line in text.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
@@ -96,7 +97,7 @@ object HttpFileImporter {
         return ParsedFile(requests, variables)
     }
 
-    private fun request(lines: List<String>, title: String, variables: MutableMap<String, String>, warnings: ImportWarnings): RequestSpec? {
+    private fun request(lines: List<String>, title: String, variables: MutableMap<String, String>, warnings: ImportWarnings, fileBase: Path?): RequestSpec? {
         var index = 0
         var name = title
         var timeout: Int? = null
@@ -159,7 +160,7 @@ object HttpFileImporter {
             params = query,
             auth = auth,
             headers = headers,
-            body = requestBody(content, headers, requestName, warnings),
+            body = requestBody(content, headers, requestName, warnings, fileBase),
             docs = docs.joinToString("\n").trim('\n'),
             timeoutSeconds = timeout,
         )
@@ -198,19 +199,27 @@ object HttpFileImporter {
                 }
                 trimmed.startsWith(">>") || trimmed.startsWith("<>") -> Unit
                 trimmed.startsWith("> ") -> warnings.count("Response handler scripts are not imported", name)
-                trimmed.startsWith("< ") -> warnings.count("Bodies read from a file (< file) are not supported: left out", name)
                 else -> body += line
             }
         }
         return body.joinToString("\n").trim('\n')
     }
 
-    private fun requestBody(content: String, headers: MutableList<KeyValue>, name: String, warnings: ImportWarnings): RequestBody {
-        if (content.isBlank()) return RequestBody()
-        val contentType = headers.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value?.lowercase().orEmpty()
+    private fun requestBody(text: String, headers: MutableList<KeyValue>, name: String, warnings: ImportWarnings, base: Path?): RequestBody {
+        if (text.isBlank()) return RequestBody()
+        val contentTypeHeader = headers.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value.orEmpty()
+        val contentType = contentTypeHeader.lowercase()
+        if (contentType.startsWith("multipart/form-data")) return multipart(text, contentTypeHeader, headers, name, warnings, base)
+        // The whole body from a file: `< ./photo.png`.
+        fileReference(text.trim())?.takeIf { '\n' !in text.trim() }?.let { return RequestBody(BodyType.FILE, file = importedPath(it, base)) }
+        var content = text
+        if (content.lines().any { fileReference(it.trim()) != null }) {
+            warnings.count("Files inside a text body (< file) are not supported: left out", name)
+            content = content.lines().filter { fileReference(it.trim()) == null }.joinToString("\n")
+        }
         val type = when {
             contentType.startsWith("multipart/") -> {
-                warnings.count("Multipart bodies are not supported yet: left out", name)
+                warnings.count("$contentType bodies are not supported: left out", name)
                 return RequestBody()
             }
             "json" in contentType -> BodyType.JSON
@@ -235,6 +244,53 @@ object HttpFileImporter {
             return RequestBody(type, form = form)
         }
         return RequestBody(type, content)
+    }
+
+    /** The path of a `< path` line, or null. */
+    private fun fileReference(line: String): String? = line.takeIf { it.startsWith("< ") }?.drop(2)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * A `multipart/form-data` body written out with its boundary: each part becomes a field, a file
+     * when its content is `< path`. The Content-Type header goes: Sendero sets it with its own boundary.
+     */
+    private fun multipart(content: String, contentType: String, headers: MutableList<KeyValue>, name: String, warnings: ImportWarnings, base: Path?): RequestBody {
+        val boundary = Regex("""boundary="?([^";]+)"?""", RegexOption.IGNORE_CASE).find(contentType)?.groupValues?.get(1)?.trim()
+        if (boundary.isNullOrEmpty()) {
+            warnings.count("Multipart bodies without a boundary in Content-Type were left out", name)
+            return RequestBody()
+        }
+        headers.removeAll { it.key.equals("Content-Type", ignoreCase = true) }
+        val fields = mutableListOf<KeyValue>()
+        var part: MutableList<String>? = null
+        fun flushPart() {
+            val lines = part ?: return
+            val blank = lines.indexOfFirst { it.isBlank() }.let { if (it < 0) lines.size else it }
+            val disposition = lines.take(blank).firstOrNull { it.trim().startsWith("Content-Disposition", ignoreCase = true) }.orEmpty()
+            val fieldName = Regex("""(?<![\w*])name="([^"]*)"""").find(disposition)?.groupValues?.get(1)
+            if (fieldName == null) {
+                warnings.count("Multipart parts without a name were left out", name)
+                return
+            }
+            val value = lines.drop(blank + 1).joinToString("\n").trim('\n')
+            val file = fileReference(value.trim())?.takeIf { '\n' !in value.trim() }
+            fields += if (file != null) KeyValue(fieldName, importedPath(file, base), file = true) else KeyValue(fieldName, value)
+        }
+        for (line in content.lines()) {
+            val trimmed = line.trim()
+            when (trimmed) {
+                "--$boundary" -> {
+                    flushPart()
+                    part = mutableListOf()
+                }
+                "--$boundary--" -> {
+                    flushPart()
+                    part = null
+                }
+                else -> part?.add(line)
+            }
+        }
+        flushPart()
+        return RequestBody(BodyType.MULTIPART, multipart = fields)
     }
 
     /** Form values keep their `{{variables}}`: only %xx and + are decoded. */
@@ -292,7 +348,7 @@ object HttpFileImporter {
             params = map(spec.params),
             headers = map(spec.headers),
             auth = spec.auth.copy(token = map(spec.auth.token), username = map(spec.auth.username), password = map(spec.auth.password)),
-            body = spec.body.copy(content = map(spec.body.content), form = map(spec.body.form)),
+            body = spec.body.copy(content = map(spec.body.content), form = map(spec.body.form), multipart = map(spec.body.multipart)),
         )
     }
 

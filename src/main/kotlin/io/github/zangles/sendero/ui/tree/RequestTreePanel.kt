@@ -599,7 +599,7 @@ private class RequestTreePanel(
             val node = selectedNode() as? RequestNode ?: return
             val (spec, variables) = guarded { store.load(node.file) to EnvironmentStore.getInstance().variablesFor(node.file) } ?: return
             val row = tree.getPathBounds(tree.selectionPath)
-            CurlClipboard.copy(spec, variables, tree, row?.let { Point(it.x + JBUI.scale(24), it.y) })
+            CurlClipboard.copy(spec, variables, store.baseDir(node.file), tree, row?.let { Point(it.x + JBUI.scale(24), it.y) })
         }
     }
 

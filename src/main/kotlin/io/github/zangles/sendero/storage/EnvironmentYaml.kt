@@ -12,7 +12,7 @@ import io.github.zangles.sendero.storage.RequestYaml.string
  *   - name: local
  *     variables:
  *       - key: baseUrl
- *         value: https://facturacion-gateway.test
+ *         value: https://api.example.test
  *       - key: apiToken
  *         secret: true
  * ```

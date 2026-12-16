@@ -15,14 +15,14 @@ import org.junit.jupiter.api.assertThrows
 class RequestYamlTest {
 
     private val full = RequestSpec(
-        name = "Listar facturas",
+        name = "List invoices",
         method = "POST",
-        url = "{{baseUrl}}/api/facturas",
+        url = "{{baseUrl}}/api/invoices",
         params = listOf(KeyValue("page", "1"), KeyValue("debug", "on", enabled = false)),
         headers = listOf(KeyValue("Accept", "application/json"), KeyValue("X-Code", "007")),
         body = RequestBody(
             type = BodyType.JSON,
-            content = "{\n  \"estado\": \"pagada\",\n  \"ids\": [1, 2]\n}",
+            content = "{\n  \"status\": \"paid\",\n  \"ids\": [1, 2]\n}",
             form = listOf(KeyValue("a", "b")),
         ),
     )
@@ -35,9 +35,9 @@ class RequestYamlTest {
     @Test
     fun `writes a readable document`() {
         val expected = """
-            name: Listar facturas
+            name: List invoices
             method: POST
-            url: '{{baseUrl}}/api/facturas'
+            url: '{{baseUrl}}/api/invoices'
             params:
               - key: page
                 value: 1
@@ -53,7 +53,7 @@ class RequestYamlTest {
               type: json
               content: |-
                 {
-                  "estado": "pagada",
+                  "status": "paid",
                   "ids": [1, 2]
                 }
               form:
@@ -96,10 +96,10 @@ class RequestYamlTest {
 
     @Test
     fun `docs and timeout go last and come back`() {
-        val spec = RequestSpec(name = "x", url = "http://a.test", docs = "# Título\n\nDevuelve **200**.", timeoutSeconds = 0)
+        val spec = RequestSpec(name = "x", url = "http://a.test", docs = "# Title\n\nReturns **200**.", timeoutSeconds = 0)
         val text = RequestYaml.write(spec)
         assertEquals(
-            "name: x\nmethod: GET\nurl: http://a.test\nsettings:\n  timeout_seconds: 0\ndocs: |-\n  # Título\n\n  Devuelve **200**.\n",
+            "name: x\nmethod: GET\nurl: http://a.test\nsettings:\n  timeout_seconds: 0\ndocs: |-\n  # Title\n\n  Returns **200**.\n",
             text,
         )
         assertEquals(spec, RequestYaml.read(text, "x"))

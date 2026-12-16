@@ -42,17 +42,17 @@ class BrunoImporterTest {
                   value: collection
             """,
         )
-        file("Tarjeta/folder.yml", "info:\n  name: Tarjeta\n  type: folder\n  seq: 2\n\nrequest: {}")
+        file("Card/folder.yml", "info:\n  name: Card\n  type: folder\n  seq: 2\n\nrequest: {}")
         file(
-            "Tarjeta/Crear.yml",
+            "Card/Create.yml",
             """
             info:
-              name: Crear prefacturacion
+              name: Create pre-invoice
               type: http
               seq: 1
             http:
               method: post
-              url: "{{baseUrl}}/api/tarjeta/:id/prefacturacion?debug=1"
+              url: "{{baseUrl}}/api/card/:id/pre-invoice?debug=1"
               params:
                 - name: debug
                   value: "1"
@@ -82,14 +82,14 @@ class BrunoImporterTest {
             docs: |-
               Creates the **pre-invoice**.
 
-              Body: `idTarjeta`.
+              Body: `cardId`.
             """,
         )
         file(
             "Admin/folder.yml",
             """
             info:
-              name: Administración
+              name: Administration
               type: folder
             request:
               auth:
@@ -112,7 +112,7 @@ class BrunoImporterTest {
                 type: form-urlencoded
                 data:
                   - name: user
-                    value: ana
+                    value: alice
             runtime:
               scripts:
                 - type: after-response
@@ -135,23 +135,23 @@ class BrunoImporterTest {
 
         val collection = BrunoImporter.import(dir)
         assertEquals("gateway", collection.name)
-        val crear = collection.requests.single { it.spec.name == "Crear prefacturacion" }
-        assertEquals(listOf("Tarjeta"), crear.folders)
-        with(crear.spec) {
+        val create = collection.requests.single { it.spec.name == "Create pre-invoice" }
+        assertEquals(listOf("Card"), create.folders)
+        with(create.spec) {
             assertEquals("POST", method)
-            assertEquals("{{baseUrl}}/api/tarjeta/3/prefacturacion", url)
+            assertEquals("{{baseUrl}}/api/card/3/pre-invoice", url)
             assertEquals(listOf(KeyValue("debug", "1"), KeyValue("verbose", "true", enabled = false)), params)
             // Collection headers first, the request's own win by name.
             assertEquals(listOf(KeyValue("Accept", "application/json"), KeyValue("X-Trace", "request")), headers)
             assertEquals(RequestAuth(AuthType.BEARER, token = "{{apiToken}}"), auth)
             assertEquals(RequestBody(BodyType.JSON, "{\n  \"id\": 3\n}"), body)
-            assertEquals("Creates the **pre-invoice**.\n\nBody: `idTarjeta`.", docs)
+            assertEquals("Creates the **pre-invoice**.\n\nBody: `cardId`.", docs)
             assertEquals(3, timeoutSeconds) // 2500 ms, rounded up
         }
         val login = collection.requests.single { it.spec.name == "Login" }
-        assertEquals(listOf("Administración"), login.folders)
+        assertEquals(listOf("Administration"), login.folders)
         assertEquals(RequestAuth(AuthType.BASIC, username = "admin", password = "{{password}}"), login.spec.auth)
-        assertEquals(listOf(KeyValue("user", "ana")), login.spec.body.form)
+        assertEquals(listOf(KeyValue("user", "alice")), login.spec.body.form)
         assertEquals(2, collection.requests.size) // the websocket one is left out
 
         assertEquals(listOf(Environment("Local", listOf(KeyValue("baseUrl", "http://gw.test"), KeyValue("apiToken", "", secret = true)))), collection.environments)
@@ -178,7 +178,7 @@ class BrunoImporterTest {
             }
             """,
         )
-        file("Users/folder.bru", "meta {\n  name: Usuarios\n}\n")
+        file("Users/folder.bru", "meta {\n  name: Users\n}\n")
         file(
             "Users/Get user.bru",
             """
@@ -224,7 +224,7 @@ class BrunoImporterTest {
 
             body:json {
               {
-                "name": "Ana",
+                "name": "Alice",
                 "tags": ["a"]
               }
             }
@@ -248,8 +248,8 @@ class BrunoImporterTest {
             }
 
             auth:basic {
-              username: ana
-              password: secreto
+              username: alice
+              password: hunter2
             }
 
             body:form-urlencoded {
@@ -284,13 +284,13 @@ class BrunoImporterTest {
         assertEquals(RequestAuth(AuthType.BEARER, token = "{{token}}"), get.auth)
 
         val create = collection.requests.single { it.spec.name == "Create user" }
-        assertEquals(listOf("Usuarios"), create.folders)
+        assertEquals(listOf("Users"), create.folders)
         assertEquals(RequestAuth(), create.spec.auth)
         assertEquals("Creates a user.", create.spec.docs)
-        assertEquals("{\n  \"name\": \"Ana\",\n  \"tags\": [\"a\"]\n}", create.spec.body.content)
+        assertEquals("{\n  \"name\": \"Alice\",\n  \"tags\": [\"a\"]\n}", create.spec.body.content)
 
         val login = collection.requests.single { it.spec.name == "Login" }.spec
-        assertEquals(RequestAuth(AuthType.BASIC, username = "ana", password = "secreto"), login.auth)
+        assertEquals(RequestAuth(AuthType.BASIC, username = "alice", password = "hunter2"), login.auth)
         assertEquals(listOf(KeyValue("grant", "password"), KeyValue("scope", "all", enabled = false)), login.body.form)
 
         assertEquals(
@@ -298,6 +298,122 @@ class BrunoImporterTest {
             collection.environments,
         )
         assertTrue(collection.warnings.any { "token" in it } && collection.warnings.any { "Scripts" in it }, collection.warnings.toString())
+    }
+
+    @Test
+    fun `multipart and file bodies, with paths from the collection folder`() {
+        val base = dir.toString().replace('\\', '/')
+        file("bruno.json", """{ "version": "1", "name": "Attachments", "type": "collection" }""")
+        file(
+            "Upload.bru",
+            """
+            meta {
+              name: Upload
+              type: http
+            }
+
+            post {
+              url: http://x.test/upload
+              body: multipartForm
+              auth: none
+            }
+
+            body:multipart-form {
+              firstName: Alice
+              photo: @file(files/photo.jpg)
+              ~docs: @file(a.pdf|sub/b.pdf)
+            }
+            """,
+        )
+        file(
+            "Binary.bru",
+            """
+            meta {
+              name: Binary
+              type: http
+            }
+
+            put {
+              url: http://x.test/binary
+              body: file
+              auth: none
+            }
+
+            body:file {
+              ~file: @file(other.bin)
+              file: @file(files/data.bin) @contentType(application/octet-stream)
+            }
+            """,
+        )
+        val classic = BrunoImporter.import(dir).requests.associateBy { it.spec.name }
+        assertEquals(
+            RequestBody(
+                BodyType.MULTIPART,
+                multipart = listOf(
+                    KeyValue("firstName", "Alice"),
+                    KeyValue("photo", "$base/files/photo.jpg", file = true),
+                    KeyValue("docs", "$base/a.pdf", enabled = false, file = true),
+                    KeyValue("docs", "$base/sub/b.pdf", enabled = false, file = true),
+                ),
+            ),
+            classic.getValue("Upload").spec.body,
+        )
+        assertEquals(RequestBody(BodyType.FILE, file = "$base/files/data.bin"), classic.getValue("Binary").spec.body)
+
+        val yamlDir = dir.resolve("yaml")
+        file("yaml/opencollection.yml", "opencollection: 1.0.0\ninfo:\n  name: y")
+        file(
+            "yaml/Upload.yml",
+            """
+            info:
+              name: Upload
+              type: http
+            http:
+              method: post
+              url: http://x.test/upload
+              body:
+                type: multipart-form
+                data:
+                  - name: firstName
+                    type: text
+                    value: Alice
+                  - name: photos
+                    type: file
+                    value:
+                      - files/a.jpg
+                      - /abs/b.jpg
+            """,
+        )
+        file(
+            "yaml/Binary.yml",
+            """
+            info:
+              name: Binary
+              type: http
+            http:
+              method: put
+              url: http://x.test/binary
+              body:
+                type: file
+                data:
+                  - filePath: other.bin
+                    selected: false
+                  - filePath: files/data.bin
+                    contentType: application/octet-stream
+                    selected: true
+            """,
+        )
+        val yaml = BrunoImporter.import(yamlDir).requests.associateBy { it.spec.name }
+        val yamlBase = yamlDir.toString().replace('\\', '/')
+        assertEquals(
+            listOf(
+                KeyValue("firstName", "Alice"),
+                KeyValue("photos", "$yamlBase/files/a.jpg", file = true),
+                KeyValue("photos", yamlDir.resolve("/abs/b.jpg").normalize().toString().replace('\\', '/'), file = true),
+            ),
+            yaml.getValue("Upload").spec.body.multipart,
+        )
+        assertEquals(RequestBody(BodyType.FILE, file = "$yamlBase/files/data.bin"), yaml.getValue("Binary").spec.body)
     }
 
     @Test

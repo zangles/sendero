@@ -17,7 +17,7 @@ object RequestFiles {
 
     /**
      * A file or folder name that works on Windows, macOS and Linux:
-     * `GET /api/facturas?page=1` becomes `GET -api-facturas-page=1`.
+     * `GET /api/invoices?page=1` becomes `GET -api-invoices-page=1`.
      */
     fun sanitize(name: String, fallback: String = "request"): String {
         var s = FORBIDDEN.replace(name, "-").trim().trimEnd('.', ' ')

@@ -18,9 +18,11 @@ import io.github.zangles.sendero.importer.CollectionWriter
 import io.github.zangles.sendero.importer.ImportedCollection
 import io.github.zangles.sendero.importer.ImportedRequest
 import io.github.zangles.sendero.model.AuthType
+import io.github.zangles.sendero.model.BodyType
 import io.github.zangles.sendero.model.Environment
 import io.github.zangles.sendero.model.KeyValue
 import io.github.zangles.sendero.model.RequestAuth
+import io.github.zangles.sendero.model.RequestBody
 import io.github.zangles.sendero.model.RequestSpec
 import io.github.zangles.sendero.settings.SenderoSettings
 import io.github.zangles.sendero.storage.EnvironmentStore
@@ -65,16 +67,16 @@ class RequestFileEditorTest : BasePlatformTestCase() {
     fun testCreateRenameDelete() {
         val root = store.getOrCreateRoot()
 
-        val file = store.createRequest(root, "GET /api/facturas?page=1")
-        assertEquals("GET -api-facturas-page=1.request.yaml", file.name)
-        assertEquals("GET /api/facturas?page=1", store.load(file).name)
+        val file = store.createRequest(root, "GET /api/invoices?page=1")
+        assertEquals("GET -api-invoices-page=1.request.yaml", file.name)
+        assertEquals("GET /api/invoices?page=1", store.load(file).name)
 
-        val second = store.createRequest(root, "GET /api/facturas?page=1")
-        assertEquals("GET -api-facturas-page=1 (2).request.yaml", second.name)
+        val second = store.createRequest(root, "GET /api/invoices?page=1")
+        assertEquals("GET -api-invoices-page=1 (2).request.yaml", second.name)
 
-        store.rename(file, "Listar facturas")
-        assertEquals("Listar facturas.request.yaml", file.name)
-        assertEquals("Listar facturas", store.load(file).name)
+        store.rename(file, "List invoices")
+        assertEquals("List invoices.request.yaml", file.name)
+        assertEquals("List invoices", store.load(file).name)
 
         val folder = store.createFolder(root, "Auth")
         store.rename(folder, "Login")
@@ -111,18 +113,18 @@ class RequestFileEditorTest : BasePlatformTestCase() {
 
     fun testSendShowsTheResponse() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/facturas") { exchange ->
+        server.createContext("/invoices") { exchange ->
             val body = """{"total":2,"query":"${exchange.requestURI.rawQuery}"}""".toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
         server.start()
-        val file = store.createRequest(store.getOrCreateRoot(), "Facturas")
+        val file = store.createRequest(store.getOrCreateRoot(), "Invoices")
         val editor = RequestFileEditorProvider().createEditor(project, file) as RequestFileEditor
         try {
             val urlField = UIUtil.uiTraverser(editor.component).filter(JBTextField::class.java).first()!!
-            urlField.text = "127.0.0.1:${server.address.port}/facturas?page=2"
+            urlField.text = "127.0.0.1:${server.address.port}/invoices?page=2"
             val send = UIUtil.uiTraverser(editor.component).filter(JButton::class.java).first { it.text == "Send" }!!
             send.doClick()
 
@@ -132,7 +134,7 @@ class RequestFileEditorTest : BasePlatformTestCase() {
             val viewer = UIUtil.uiTraverser(editor.component).filter(EditorTextField::class.java).toList()
                 .first { it.text.contains("\"total\"") }
             assertEquals("{\n  \"total\": 2,\n  \"query\": \"page=2\"\n}", viewer.text)
-            assertEquals("127.0.0.1:${server.address.port}/facturas", store.load(file).url) // sending saved the request
+            assertEquals("127.0.0.1:${server.address.port}/invoices", store.load(file).url) // sending saved the request
         } finally {
             Disposer.dispose(editor)
             server.stop(0)
@@ -141,7 +143,7 @@ class RequestFileEditorTest : BasePlatformTestCase() {
 
     fun testEnvironmentVariablesAreUsedWhenSending() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/facturas") { exchange ->
+        server.createContext("/invoices") { exchange ->
             val body = """{"auth":"${exchange.requestHeaders.getFirst("Authorization")}"}""".toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, body.size.toLong())
@@ -151,15 +153,15 @@ class RequestFileEditorTest : BasePlatformTestCase() {
         val environments = EnvironmentStore.getInstance()
         val root = store.getOrCreateRoot()
         val folder = store.createFolder(root, "Gateway")
-        val file = store.createRequest(store.createFolder(folder, "Facturas"), "Listar")
+        val file = store.createRequest(store.createFolder(folder, "Invoices"), "List")
         store.save(
             file,
-            store.load(file).copy(url = "{{baseUrl}}/facturas", auth = RequestAuth(AuthType.BEARER, token = "{{token}}")),
+            store.load(file).copy(url = "{{baseUrl}}/invoices", auth = RequestAuth(AuthType.BEARER, token = "{{token}}")),
         )
 
         // Environments belong to the top-level folder; top-level requests have none.
         assertEquals(folder, environments.folderOf(file))
-        assertNull(environments.folderOf(store.createRequest(root, "Suelto")))
+        assertNull(environments.folderOf(store.createRequest(root, "Loose")))
 
         environments.save(folder, listOf(Environment("local", listOf(KeyValue("baseUrl", "http://127.0.0.1:${server.address.port}"), KeyValue("token", "abc")))))
         environments.setActive(folder, "local")
@@ -178,14 +180,14 @@ class RequestFileEditorTest : BasePlatformTestCase() {
 
             // The send is in the history, with the request as saved (no token) and the final URL.
             // (Entries of earlier runs may be there too: this one is the one with this server's port.)
-            fun sent() = HistoryStore.getInstance().list().firstOrNull { it.spec.name == "Listar" && ":${server.address.port}/" in it.url }
+            fun sent() = HistoryStore.getInstance().list().firstOrNull { it.spec.name == "List" && ":${server.address.port}/" in it.url }
             PlatformTestUtil.waitWithEventsDispatching("not in the history", { sent() != null }, 10)
             val entry = sent()!!
             assertEquals(200, entry.status)
             assertEquals("local", entry.environment)
-            assertEquals("http://127.0.0.1:${server.address.port}/facturas", entry.url)
+            assertEquals("http://127.0.0.1:${server.address.port}/invoices", entry.url)
             assertEquals("{{token}}", entry.spec.auth.token)
-            assertEquals("Gateway/Facturas/Listar.request.yaml", entry.requestPath)
+            assertEquals("Gateway/Invoices/List.request.yaml", entry.requestPath)
             assertEquals(file, HistoryStore.getInstance().requestFile(entry))
             assertEquals("{\"auth\":\"Bearer abc\"}", String(HistoryStore.getInstance().body(entry)))
         } finally {
@@ -199,18 +201,18 @@ class RequestFileEditorTest : BasePlatformTestCase() {
     }
 
     fun testPastingCurlInTheUrlBarReplacesTheRequest() {
-        val file = store.createRequest(store.getOrCreateRoot(), "Crear factura")
+        val file = store.createRequest(store.getOrCreateRoot(), "Create invoice")
         val editor = RequestFileEditorProvider().createEditor(project, file) as RequestFileEditor
         try {
             val urlField = UIUtil.uiTraverser(editor.component).filter(JBTextField::class.java).first()!!
             urlField.text = "http://old"
             urlField.selectAll()
-            urlField.replaceSelection("curl 'https://gw.test/api/facturas' \\\n  -H 'authorization: Bearer abc' \\\n  --data-raw '{\"a\":1}'")
+            urlField.replaceSelection("curl 'https://gw.test/api/invoices' \\\n  -H 'authorization: Bearer abc' \\\n  --data-raw '{\"a\":1}'")
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
 
-            assertEquals("https://gw.test/api/facturas", urlField.text)
+            assertEquals("https://gw.test/api/invoices", urlField.text)
             val saved = store.load(file)
-            assertEquals("Crear factura", saved.name) // the name is kept
+            assertEquals("Create invoice", saved.name) // the name is kept
             assertEquals("POST", saved.method)
             assertEquals(RequestAuth(AuthType.BEARER, token = "abc"), saved.auth)
             assertEquals("{\"a\":1}", saved.body.content)
@@ -231,7 +233,7 @@ class RequestFileEditorTest : BasePlatformTestCase() {
             name = "Importada",
             source = "Bruno",
             requests = listOf(
-                ImportedRequest(listOf("Tarjeta"), RequestSpec("Crear", method = "POST", url = "{{baseUrl}}/x")),
+                ImportedRequest(listOf("Card"), RequestSpec("Create", method = "POST", url = "{{baseUrl}}/x")),
                 ImportedRequest(emptyList(), RequestSpec("Ping", url = "{{baseUrl}}/ping")),
                 ImportedRequest(emptyList(), RequestSpec("Ping", url = "{{baseUrl}}/ping2")),
             ),
@@ -243,7 +245,7 @@ class RequestFileEditorTest : BasePlatformTestCase() {
 
         val first = writer.write(collection)
         assertEquals(3, first.created)
-        assertEquals("POST", store.load(first.folder.findChild("Tarjeta")!!.findChild("Crear.request.yaml")!!).method)
+        assertEquals("POST", store.load(first.folder.findChild("Card")!!.findChild("Create.request.yaml")!!).method)
         assertNotNull("two requests with one name are both kept", first.folder.findChild("Ping (2).request.yaml"))
         assertEquals("Local", environments.activeName(first.folder))
 
@@ -281,7 +283,7 @@ class RequestFileEditorTest : BasePlatformTestCase() {
 
     fun testDocsAndTimeoutTabs() {
         val file = store.createRequest(store.getOrCreateRoot(), "Documentado")
-        store.save(file, store.load(file).copy(url = "http://x.test", docs = "Devuelve **200**.", timeoutSeconds = 5))
+        store.save(file, store.load(file).copy(url = "http://x.test", docs = "Returns **200**.", timeoutSeconds = 5))
         val editor = RequestFileEditorProvider().createEditor(project, file) as RequestFileEditor
         try {
             val tabs = UIUtil.uiTraverser(editor.component).filter(com.intellij.ui.components.JBTabbedPane::class.java).first()!!
@@ -292,7 +294,7 @@ class RequestFileEditorTest : BasePlatformTestCase() {
             assertEquals("default (${SenderoSettings.getInstance().requestTimeoutSeconds} s)", timeout.emptyText.text)
             timeout.text = ""
             PlatformTestUtil.waitWithEventsDispatching("not saved", { store.load(file).timeoutSeconds == null }, 5)
-            assertEquals("Devuelve **200**.", store.load(file).docs)
+            assertEquals("Returns **200**.", store.load(file).docs)
         } finally {
             Disposer.dispose(editor)
         }
@@ -300,7 +302,7 @@ class RequestFileEditorTest : BasePlatformTestCase() {
 
     fun testSecretsLiveInThePasswordStore() {
         val environments = EnvironmentStore.getInstance()
-        val folder = store.createFolder(store.getOrCreateRoot(), "Secretos")
+        val folder = store.createFolder(store.getOrCreateRoot(), "Secrets")
         val file = store.createRequest(folder, "Ping")
         store.save(file, store.load(file).copy(url = "{{baseUrl}}/ping", auth = RequestAuth(AuthType.BEARER, "{{apiToken}}")))
 
@@ -321,14 +323,14 @@ class RequestFileEditorTest : BasePlatformTestCase() {
         val yaml = String(folder.findChild("environments.yaml")!!.contentsToByteArray())
         assertFalse(yaml, "s3cr3t" in yaml)
         assertEquals("s3cr3t", environments.variablesFor(file)["apiToken"])
-        assertEquals("s3cr3t", SecretStore.getInstance().get("Secretos", "Local", "apiToken"))
+        assertEquals("s3cr3t", SecretStore.getInstance().get("Secrets", "Local", "apiToken"))
 
         // Renaming the environment moves the secret; a variable no longer secret takes it out of the store.
         environments.save(folder, listOf(Environment("Dev", listOf(KeyValue("apiToken", "s3cr3t", secret = true)))))
-        assertNull(SecretStore.getInstance().get("Secretos", "Local", "apiToken"))
-        assertEquals("s3cr3t", SecretStore.getInstance().get("Secretos", "Dev", "apiToken"))
+        assertNull(SecretStore.getInstance().get("Secrets", "Local", "apiToken"))
+        assertEquals("s3cr3t", SecretStore.getInstance().get("Secrets", "Dev", "apiToken"))
         environments.save(folder, listOf(Environment("Dev", listOf(KeyValue("apiToken", "visible")))))
-        assertNull(SecretStore.getInstance().get("Secretos", "Dev", "apiToken"))
+        assertNull(SecretStore.getInstance().get("Secrets", "Dev", "apiToken"))
     }
 
     fun testUndefinedVariablesAreShownUnderTheUrl() {
@@ -354,7 +356,7 @@ class RequestFileEditorTest : BasePlatformTestCase() {
 
     fun testDotEnvFileOfTheEnvironment() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/facturas") { exchange ->
+        server.createContext("/invoices") { exchange ->
             val body = exchange.requestHeaders.getFirst("Authorization").orEmpty().toByteArray()
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
@@ -365,7 +367,7 @@ class RequestFileEditorTest : BasePlatformTestCase() {
         val environments = EnvironmentStore.getInstance()
         val folder = store.createFolder(store.getOrCreateRoot(), "ConDotEnv")
         val file = store.createRequest(folder, "DotEnvSend")
-        val spec = store.load(file).copy(url = "{{env.APP_URL}}/facturas", auth = RequestAuth(AuthType.BEARER, "{{process.env.API_TOKEN}}"))
+        val spec = store.load(file).copy(url = "{{env.APP_URL}}/invoices", auth = RequestAuth(AuthType.BEARER, "{{process.env.API_TOKEN}}"))
         store.save(file, spec.copy(headers = listOf(KeyValue("X-Extra", "{{env.EXTRA}}"))))
         environments.save(folder, listOf(Environment("Local", listOf(KeyValue("baseUrl", "{{env.APP_URL}}/api")))))
         environments.setActive(folder, "Local")
@@ -391,7 +393,7 @@ class RequestFileEditorTest : BasePlatformTestCase() {
             fun sent() = HistoryStore.getInstance().list().firstOrNull { it.spec.name == "DotEnvSend" && !it.time.isBefore(started) }
             PlatformTestUtil.waitWithEventsDispatching("not in the history", { sent() != null }, 10)
             assertEquals("Bearer tok-123", String(HistoryStore.getInstance().body(sent()!!)))
-            assertEquals("the history keeps the variable, not the value", "{{env.APP_URL}}/facturas", sent()!!.url)
+            assertEquals("the history keeps the variable, not the value", "{{env.APP_URL}}/invoices", sent()!!.url)
 
             // A missing file is reported as such.
             dotEnv.delete()
@@ -409,6 +411,50 @@ class RequestFileEditorTest : BasePlatformTestCase() {
         assertEquals(dotEnv.path, SenderoSettings.getInstance().dotEnvFile("ConDotEnv", "Dev"))
         environments.save(folder, emptyList())
         assertNull(SenderoSettings.getInstance().dotEnvFile("ConDotEnv", "Dev"))
+    }
+
+    fun testFilesInTheBodyAreSentFromTheRequestFolder() {
+        var received = ""
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/upload") { exchange ->
+            received = exchange.requestHeaders.getFirst("Content-Type") + "\n" + String(exchange.requestBody.readBytes())
+            exchange.sendResponseHeaders(200, 2)
+            exchange.responseBody.use { it.write("ok".toByteArray()) }
+        }
+        server.start()
+        val folder = store.createFolder(store.getOrCreateRoot(), "Attachments")
+        val file = store.createRequest(folder, "Upload")
+        File(collectionDir, "collection/Attachments/files").mkdirs()
+        File(collectionDir, "collection/Attachments/files/note.txt").writeText("the note text")
+        val spec = store.load(file).copy(
+            method = "POST",
+            url = "http://127.0.0.1:${server.address.port}/upload",
+            body = RequestBody(BodyType.MULTIPART, multipart = listOf(KeyValue("title", "Note"), KeyValue("attachment", "files/note.txt", file = true))),
+        )
+        store.save(file, spec)
+        val saved = String(file.contentsToByteArray())
+        val editor = RequestFileEditorProvider().createEditor(project, file) as RequestFileEditor
+        try {
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            assertEquals("opening the editor does not rewrite the request", saved, String(file.contentsToByteArray()))
+            UIUtil.uiTraverser(editor.component).filter(JButton::class.java).first { it.text == "Send" }!!.doClick()
+            PlatformTestUtil.waitWithEventsDispatching("nothing received", { received.isNotEmpty() }, 10)
+            assertTrue(received, received.startsWith("multipart/form-data; boundary="))
+            assertTrue(received, "name=\"attachment\"; filename=\"note.txt\"" in received && "the note text" in received && "Note" in received)
+
+            // A file body, also relative to the request.
+            received = ""
+            store.save(file, spec.copy(body = RequestBody(BodyType.FILE, file = "files/note.txt")))
+            PlatformTestUtil.waitWithEventsDispatching("the editor did not load the file body", {
+                UIUtil.uiTraverser(editor.component).filter(JBLabel::class.java).any { "note.txt ·" in it.text.orEmpty() }
+            }, 10)
+            UIUtil.uiTraverser(editor.component).filter(JButton::class.java).first { it.text == "Send" }!!.doClick()
+            PlatformTestUtil.waitWithEventsDispatching("nothing received", { received.isNotEmpty() }, 10)
+            assertEquals("text/plain\nthe note text", received)
+        } finally {
+            Disposer.dispose(editor)
+            server.stop(0)
+        }
     }
 
     fun testBrokenYamlIsNotOverwritten() {

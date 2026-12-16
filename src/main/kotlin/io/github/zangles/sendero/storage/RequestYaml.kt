@@ -46,6 +46,8 @@ object RequestYaml {
                 type = BodyType.fromId(bodyMap.string("type")),
                 content = bodyMap.string("content"),
                 form = bodyMap.keyValues("form"),
+                multipart = bodyMap.keyValues("multipart"),
+                file = bodyMap.string("file"),
             ),
             docs = map.string("docs"),
             timeoutSeconds = settingsMap.string("timeout_seconds").trim().toIntOrNull()?.coerceAtLeast(0),
@@ -73,10 +75,12 @@ object RequestYaml {
         if (spec.headers.isNotEmpty()) doc["headers"] = spec.headers.map(::keyValueMap)
 
         val body = spec.body
-        if (body.type != BodyType.NONE || body.content.isNotEmpty() || body.form.isNotEmpty()) {
+        if (body != RequestBody()) {
             val bodyDoc = linkedMapOf<String, Any>("type" to body.type.id)
             if (body.content.isNotEmpty()) bodyDoc["content"] = normalizeLineBreaks(body.content)
             if (body.form.isNotEmpty()) bodyDoc["form"] = body.form.map(::keyValueMap)
+            if (body.multipart.isNotEmpty()) bodyDoc["multipart"] = body.multipart.map(::keyValueMap)
+            if (body.file.isNotEmpty()) bodyDoc["file"] = body.file
             doc["body"] = bodyDoc
         }
         spec.timeoutSeconds?.let { doc["settings"] = mapOf("timeout_seconds" to it.toString()) }
@@ -101,6 +105,8 @@ object RequestYaml {
         put("value", normalizeLineBreaks(kv.value))
         // Written as a string; the reader treats every scalar as text anyway.
         if (!kv.enabled) put("enabled", "false")
+        // Multipart fields: the value is a file path.
+        if (kv.file) put("type", "file")
     }
 
     internal fun Map<*, *>.string(key: String): String = when (val v = this[key]) {
@@ -116,6 +122,7 @@ object RequestYaml {
                 key = row.string("key"),
                 value = row.string("value"),
                 enabled = !row.string("enabled").trim().equals("false", ignoreCase = true),
+                file = row.string("type").trim().equals("file", ignoreCase = true),
             )
         }
 

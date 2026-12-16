@@ -6,6 +6,8 @@ import io.github.zangles.sendero.model.RequestAuth
 import io.github.zangles.sendero.model.RequestBody
 import io.github.zangles.sendero.model.RequestSpec
 import io.github.zangles.sendero.ui.editor.UrlQuery
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
 
 /** An auth read from Bruno or Postman. */
 internal sealed interface ImportedAuth {
@@ -90,3 +92,19 @@ internal data class InheritedParts(val headers: List<KeyValue> = emptyList(), va
 internal fun bearer(token: String) = ImportedAuth.Set(RequestAuth(AuthType.BEARER, token = token))
 
 internal fun basic(username: String, password: String) = ImportedAuth.Set(RequestAuth(AuthType.BASIC, username = username, password = password))
+
+/**
+ * A file path of the imported collection as Sendero saves it: relative paths start at [base] (where
+ * the original collection is), and become absolute, since the requests are written somewhere else.
+ * Paths with variables are kept as they are.
+ */
+internal fun importedPath(path: String, base: Path?): String {
+    val text = path.trim()
+    if (text.isEmpty() || base == null || "{{" in text) return text
+    return try {
+        val file = Path.of(text)
+        (if (file.isAbsolute) file else base.resolve(file)).normalize().toString().replace('\\', '/')
+    } catch (_: InvalidPathException) {
+        text
+    }
+}

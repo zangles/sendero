@@ -19,7 +19,7 @@ object ResponseFiles {
         return EXTENSIONS.entries.firstOrNull { it.key in type }?.value ?: "bin"
     }
 
-    /** The URL's last path segment (`/api/facturas/42` → `42`), or `response`, with [extension] if it has none. */
+    /** The URL's last path segment (`/api/invoices/42` → `42`), or `response`, with [extension] if it has none. */
     fun defaultName(uri: URI, extension: String): String {
         val last = uri.path.orEmpty().split('/').lastOrNull { it.isNotEmpty() }
         val base = RequestFiles.sanitize(last ?: "response", fallback = "response")

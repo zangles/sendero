@@ -4,12 +4,19 @@
 
 A graphical HTTP client inside JetBrains IDEs, in the style of Postman or Bruno: a tree of saved requests on the left, a URL bar with the method, tabs for params, headers and body, and the response below.
 
-> Work in progress. Done so far: YAML storage, the request tree, the request editor, sending requests with the response viewer, environments, header suggestions, auth, import from curl, Bruno, Postman and .http files, copy as curl, history, variable completion, tree filter, drag and drop, docs, timeouts, cookies and secrets. Next: multipart bodies.
+Features:
+
+- Saved requests in a tree, one YAML file each, in a folder of their own shared by all your projects.
+- Environments and `{{variables}}`, with completion; secrets in the IDE's password store; variables from a `.env` file.
+- Bearer and Basic auth, header suggestions, docs per request, timeouts and cookies.
+- JSON, XML, text, form, multipart (with files) and file bodies.
+- Import from curl, Bruno, Postman and `.http` files; copy as curl.
+- History of sent requests, with their responses.
 
 ## Usage
 
 - **Tree** (*Sendero* tool window, left): folders and requests with their method. Toolbar and right-click menu: New Request, New Folder, Duplicate (Ctrl+D), Rename (Shift+F6), Open as YAML, Delete. With nothing selected, New Request uses the current project's folder and New Folder creates a top-level folder. A click opens a request; double-click or Enter also moves the focus to it.
-- **Request editor**: method and URL bar on top; Params, Headers and Body tabs; the response below. **Send** (or Ctrl+Enter) saves and sends the request; while it runs the button cancels it. The response shows the status, time and size, the body (JSON is indented, with highlighting and folding) and the headers. The URL bar and the Params table stay in step. Tables add a row as soon as you type in the empty last row; the checkbox disables a row without deleting it.
+- **Request editor**: method and URL bar on top; Params, Auth, Headers, Body, Docs and Settings tabs; the response below. **Send** (or Ctrl+Enter) saves and sends the request; while it runs the button cancels it. The response shows the status, time and size, the body (JSON is indented, with highlighting and folding) and the headers. The URL bar and the Params table stay in step. Tables add a row as soon as you type in the empty last row; the checkbox disables a row without deleting it.
 - Changes are saved to the file automatically. The **Text** tab at the bottom of the editor shows the YAML; edits there are loaded back into the form.
 
 ## Request files
@@ -17,9 +24,9 @@ A graphical HTTP client inside JetBrains IDEs, in the style of Postman or Bruno:
 Requests live outside your projects, in one folder shared by all of them: `~/.sendero` by default (change it in *Settings → Tools → Sendero*, for example to a synced folder or a git repository of its own). One `*.request.yaml` file per request; subfolders group them. A new request goes to a top-level folder named after the current project, created on first use; the tree shows that folder in bold, and the requests of every other project are one click away.
 
 ```yaml
-name: Listar facturas
+name: List invoices
 method: POST
-url: '{{baseUrl}}/api/facturas'
+url: '{{baseUrl}}/api/invoices'
 params:
   - key: page
     value: 1
@@ -30,28 +37,17 @@ headers:
   - key: Accept
     value: application/json
 body:
-  type: json            # none | json | xml | text | form-urlencoded
+  type: json            # none | json | xml | text | form-urlencoded | multipart | file
   content: |-
     {
-      "estado": "pagada"
+      "status": "paid"
     }
 ```
 
 - `url` has no query string: enabled `params` are appended when the request is sent.
 - Every value is read as text (`on`, `007` and `true` stay as written).
 - Empty sections are left out; rows with `enabled: false` are kept but not sent.
-- The body keeps both `content` (raw types) and `form` (form-urlencoded), so switching the type does not lose what was typed.
-
-## Building
-
-Requires JDK 25 (Gradle can provision it, or point `JAVA_HOME` at the IDE's `jbr` folder).
-
-```bash
-./gradlew test buildPlugin -PplatformPath="/path/to/your/IDE"
-./gradlew runIde -PplatformPath="/path/to/your/IDE"
-```
-
-Without `platformPath` the build downloads PhpStorm `platformVersion` (see `gradle.properties`). The plugin ZIP is written to `build/distributions/`.
+- The body keeps `content` (raw types), `form` (form-urlencoded), `multipart` and `file`, so switching the type does not lose what was typed.
 
 ## Sending
 
@@ -80,11 +76,11 @@ The Auth tab sends an `Authorization` header: *Bearer Token* (`Bearer <token>`) 
 - *Import > cURL…* in the tree (toolbar or right-click) asks for a curl command and shows what will be imported as you type. If the clipboard holds one, it is already pasted. The new request goes to the selected folder, or to the project's folder.
 - Pasting a curl command into the URL bar of a request replaces that request (keeping its name), as in Postman.
 - Both forms that browsers copy work: *Copy as cURL (bash)* and *Copy as cURL (cmd)*.
-- Method, URL and query, headers, body (`-d`, `--data-raw`, `--data-urlencode`, `--json`), `-u` and `Authorization: Bearer/Basic` (to the Auth tab), `-A`, `-e`, `-b` and `-G` are imported. Browser headers such as `sec-fetch-*` come unchecked. What cannot be imported (`-F` multipart, `@file` data, unknown options) is listed.
+- Method, URL and query, headers, body (`-d`, `--data-raw`, `--data-urlencode`, `--json`), `-u` and `Authorization: Bearer/Basic` (to the Auth tab), `-A`, `-e`, `-b` and `-G` are imported. Browser headers such as `sec-fetch-*` come unchecked. `-F` / `--form-string` (multipart, files included), `--data-binary @file` and `-T` (file bodies) are imported too. What cannot be imported (`-d @file`, unknown options) is listed.
 
 ## Import from Bruno or Postman
 
-*Import > Bruno or Postman Collection…* in the tree. Choose:
+*Import > Bruno, Postman or .http Collection…* in the tree. Choose:
 
 - **Bruno:** the collection folder, in either format: the YAML one (`opencollection.yml`) or the classic `.bru` one (`bruno.json`).
 - **Postman:** the collection's JSON export (*Export > Collection v2.1*), plus, optionally, environment exports, selected together.
@@ -93,7 +89,7 @@ A preview shows what will be created and what cannot be imported before anything
 
 Importing again into an existing folder is safe: requests that already exist are kept as they are, and existing environments only get the variables they lack.
 
-Not imported (and listed): scripts, tests and assertions; multipart, GraphQL and file bodies; auth types other than Bearer, Basic and API key; non-HTTP requests. Bruno secret variables have no value in its files, so they come empty.
+Not imported (and listed): scripts, tests and assertions; GraphQL bodies; auth types other than Bearer, Basic and API key; non-HTTP requests. Bruno secret variables have no value in its files, so they come empty.
 
 ## Copy as curl
 
@@ -130,7 +126,7 @@ The *Docs* tab keeps notes about the request in Markdown (saved in its YAML as `
 
 ## Import .http files
 
-*Import > Bruno, Postman or .http Collection…* also takes `.http` / `.rest` files (JetBrains HTTP Client and VS Code REST Client) or a folder with them: requests separated by `###`, names from `###` or `# @name`, comments as docs, `# @timeout`, `{{variables}}`. Environments come from `http-client.env.json` next to the files (`$shared` included); `http-client.private.env.json` only gives the variable names, its values are secrets and are not copied. `@name = value` file variables fill the gaps. Response handler scripts, bodies read from files and multipart bodies are left out, with a note.
+*Import > Bruno, Postman or .http Collection…* also takes `.http` / `.rest` files (JetBrains HTTP Client and VS Code REST Client) or a folder with them: requests separated by `###`, names from `###` or `# @name`, comments as docs, `# @timeout`, `{{variables}}`. Environments come from `http-client.env.json` next to the files (`$shared` included); `http-client.private.env.json` only gives the variable names, its values are secrets and are not copied. `@name = value` file variables fill the gaps. Multipart bodies (with `< ./file` parts) and bodies read from a file (`< ./file`) are imported, with paths made absolute. Response handler scripts are left out, with a note.
 
 ## Secrets
 
@@ -144,7 +140,7 @@ Tick *Secret* next to a variable in *Manage Environments…* and its value leave
 
 ## Variables from a .env file
 
-Many projects (Laravel among them) already keep their URLs and keys in a `.env` file. In *Manage Environments…*, pick that file in *Variables from file* and its keys are available as `{{env.NAME}}` in that environment: `{{env.APP_URL}}/api/facturas`. Each environment has its own file, so `Local` can use `.env` and `Testing` can use `.env.testing`.
+Many projects (Laravel among them) already keep their URLs and keys in a `.env` file. In *Manage Environments…*, pick that file in *Variables from file* and its keys are available as `{{env.NAME}}` in that environment: `{{env.APP_URL}}/api/invoices`. Each environment has its own file, so `Local` can use `.env` and `Testing` can use `.env.testing`.
 
 - The file is read live: change it and the next request uses the new values. Nothing is copied into the collection.
 - The `env.` prefix keeps these apart from the environment's own variables, so names never clash. Own variables can build on them: `baseUrl = {{env.APP_URL}}/api`. Names starting with `env.` are reserved.
@@ -153,3 +149,40 @@ Many projects (Laravel among them) already keep their URLs and keys in a `.env` 
 - Values are treated as sensitive: the `{{` completion shows *from .env*, not the value, and the history keeps `{{env.NAME}}` for the values the request uses and for keys that look like credentials (`*_KEY`, `*_SECRET`, `*_TOKEN`, `*_PASSWORD`…).
 - Under the URL bar Sendero says why an `{{env.…}}` is missing: no file linked, file not found, or key not in the file.
 - Format as Laravel reads it: `KEY=value`, `export`, `#` comments, single quotes (literal), double quotes (escapes, several lines) and `${OTHER}` references.
+
+## Files in the body
+
+Two body types send files:
+
+- **multipart** (`multipart/form-data`, as an HTML form with uploads): a table of fields; tick *File* on a row and its value is a file, picked with the chooser (the button in the cell, or *Add Files…* in the table's toolbar, which adds `file`, or `files[]` for several). Text and file fields can be mixed; each file goes with its name and Content-Type.
+- **file**: one file sent as it is (an image, a PDF, a ZIP…), with its Content-Type unless the request sets one. Under the path, Sendero shows its name, size and type.
+
+Paths:
+
+- A file picked inside the collection folder is saved relative to the request (`files/invoice.pdf`), so the collection can be moved or kept in git with its files. A file outside is saved with its absolute path.
+- `~/` is the home folder, and paths may use variables: `{{env.STORAGE_PATH}}/test.pdf`.
+- A missing file is marked in red in the table and stops the send with a message, instead of sending an empty part.
+- Files are streamed, not loaded in memory, so large uploads work.
+- *Copy as curl* writes them as `-F 'field=@"/path"'` and `--data-binary '@/path'`, with absolute paths.
+
+```yaml
+body:
+  type: multipart
+  multipart:
+    - key: description
+      value: March invoice
+    - key: attachment
+      value: files/invoice.pdf
+      type: file
+```
+
+## Building
+
+Requires JDK 25 (Gradle can provision it, or point `JAVA_HOME` at the IDE's `jbr` folder).
+
+```bash
+./gradlew test buildPlugin -PplatformPath="/path/to/your/IDE"
+./gradlew runIde -PplatformPath="/path/to/your/IDE"
+```
+
+Without `platformPath` the build downloads PhpStorm `platformVersion` (see `gradle.properties`). The plugin ZIP is written to `build/distributions/`.
