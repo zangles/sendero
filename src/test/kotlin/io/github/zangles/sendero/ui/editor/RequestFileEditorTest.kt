@@ -385,8 +385,8 @@ class RequestFileEditorTest : BasePlatformTestCase() {
             assertEquals("http://127.0.0.1:${server.address.port}/api", Variables.resolve("{{baseUrl}}", environments.variablesFor(file)))
 
             store.save(file, spec)
-            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
-            assertFalse("everything defined", hint.isVisible)
+            // The editor loads outside changes asynchronously.
+            PlatformTestUtil.waitWithEventsDispatching("{{env.EXTRA}} still reported", { !hint.isVisible }, 10)
             UIUtil.uiTraverser(editor.component).filter(JButton::class.java).first { it.text == "Send" }!!.doClick()
             fun sent() = HistoryStore.getInstance().list().firstOrNull { it.spec.name == "DotEnvSend" && !it.time.isBefore(started) }
             PlatformTestUtil.waitWithEventsDispatching("not in the history", { sent() != null }, 10)

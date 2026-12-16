@@ -55,11 +55,16 @@ class EnvironmentsDialog private constructor(
             project,
             FileChooserDescriptorFactory.singleFile().withShowHiddenFiles(true).withTitle(SenderoBundle.message("env.dialog.dotEnv.browse")),
         )
+        // A width that does not follow the text: a long path must not push the list aside.
+        textField.columns = 20
         textField.document.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = updateDotEnvKeys()
         })
     }
-    private val dotEnvKeys = JBLabel().apply { foreground = UIUtil.getContextHelpForeground() }
+    private val dotEnvKeys = JBLabel().apply {
+        foreground = UIUtil.getContextHelpForeground()
+        minimumSize = JBUI.size(0, 0)
+    }
     private val cards = CardLayout()
     private val right = JPanel(cards)
     private var shown = -1
@@ -136,21 +141,23 @@ class EnvironmentsDialog private constructor(
         }
     }
 
-    /** Under the file field: the keys the `.env` file has, or why there are none. */
+    /** Under the file field: how many variables the `.env` file has, or why there are none. */
     private fun updateDotEnvKeys() {
         val text = dotEnvField.text.trim()
         val path = SenderoSettings.parsePath(text)
+        val result = path?.let { DotEnvCache().read(it) }
+        dotEnvKeys.toolTipText = (result as? DotEnvResult.Unreadable)?.message
         dotEnvKeys.text = when {
             text.isEmpty() -> SenderoBundle.message("env.dialog.dotEnv.hint")
             path == null -> SenderoBundle.message("env.dialog.dotEnv.relative")
-            else -> when (val result = DotEnvCache().read(path)) {
+            else -> when (result) {
+                null -> ""
                 is DotEnvResult.Missing -> SenderoBundle.message("env.dialog.dotEnv.missing")
-                is DotEnvResult.Unreadable -> SenderoBundle.message("env.dialog.dotEnv.unreadable", result.message)
+                is DotEnvResult.Unreadable -> SenderoBundle.message("env.dialog.dotEnv.unreadable")
                 is DotEnvResult.Found -> if (result.variables.isEmpty()) {
                     SenderoBundle.message("env.dialog.dotEnv.noKeys")
                 } else {
-                    val keys = result.variables.keys
-                    SenderoBundle.message("env.dialog.dotEnv.keys", keys.size, keys.take(MAX_KEYS).joinToString(", ") + if (keys.size > MAX_KEYS) ", …" else "")
+                    SenderoBundle.message("env.dialog.dotEnv.keys", result.variables.size)
                 }
             }
         }
@@ -217,7 +224,6 @@ class EnvironmentsDialog private constructor(
     companion object {
         private const val EMPTY = "empty"
         private const val TABLE = "table"
-        private const val MAX_KEYS = 8
 
         /** Opens the dialog for [folder] and saves on OK. Needs the write-intent lock (it writes a file). */
         fun showAndSave(project: Project, folder: VirtualFile) {
