@@ -3,8 +3,8 @@ package io.github.zangles.sendero.storage
 import com.intellij.credentialStore.CredentialAttributes
 import com.intellij.credentialStore.generateServiceName
 import com.intellij.ide.passwordSafe.PasswordSafe
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
-import com.intellij.openapi.components.service
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -23,7 +23,7 @@ class SecretStore {
 
     fun get(folder: String, environment: String, variable: String): String? {
         val key = key(folder, environment, variable)
-        val value = cache.getOrPut(key) { PasswordSafe.instance.getPassword(attributes(key)) ?: NONE }
+        val value = cache.getOrPut(key) { passwordSafe().getPassword(attributes(key)) ?: NONE }
         return value.takeIf { it !== NONE }
     }
 
@@ -33,7 +33,7 @@ class SecretStore {
         val stored = value?.takeIf { it.isNotEmpty() }
         val cached = cache[key]
         if (cached != null && (if (cached === NONE) stored == null else cached == stored)) return
-        PasswordSafe.instance.setPassword(attributes(key), stored)
+        passwordSafe().setPassword(attributes(key), stored)
         cache[key] = stored ?: NONE
     }
 
@@ -41,11 +41,14 @@ class SecretStore {
 
     private fun attributes(key: String) = CredentialAttributes(generateServiceName("Sendero", key))
 
+    // Not PasswordSafe.instance: a Kotlin companion, which can change between IDE builds.
+    private fun passwordSafe(): PasswordSafe = ApplicationManager.getApplication().getService(PasswordSafe::class.java)
+
     companion object {
         /** Compared by identity: an empty string of our own, never a stored value. */
         @Suppress("StringOperationCanBeSimplified")
         private val NONE = String(CharArray(0))
 
-        fun getInstance(): SecretStore = service()
+        fun getInstance(): SecretStore = ApplicationManager.getApplication().getService(SecretStore::class.java)
     }
 }

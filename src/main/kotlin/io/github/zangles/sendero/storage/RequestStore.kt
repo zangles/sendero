@@ -5,7 +5,6 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.Service
-import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.io.FileUtil
@@ -188,6 +187,6 @@ class RequestStore : Disposable {
         WriteCommandAction.writeCommandAction(null as Project?).withName(commandName).compute<T, IOException> { block() }
 
     companion object {
-        fun getInstance(): RequestStore = service()
+        fun getInstance(): RequestStore = ApplicationManager.getApplication().getService(RequestStore::class.java)
     }
 }

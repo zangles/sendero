@@ -7,7 +7,6 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.SimplePersistentStateComponent
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
-import com.intellij.openapi.components.service
 import com.intellij.util.messages.Topic
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -126,6 +125,6 @@ class SenderoSettings : SimplePersistentStateComponent<SenderoSettings.SettingsS
             null
         }
 
-        fun getInstance(): SenderoSettings = service()
+        fun getInstance(): SenderoSettings = ApplicationManager.getApplication().getService(SenderoSettings::class.java)
     }
 }

@@ -1,13 +1,78 @@
 <idea-plugin>
     <id>io.github.zangles.sendero</id>
-    <name>Sendero</name>
+    <name>Sendero - REST &amp; API Client</name>
     <vendor url="https://github.com/zangles">zangles</vendor>
     <description><![CDATA[
-        <p>A graphical HTTP client inside the IDE, in the style of Postman or Bruno: a tree of saved
-        requests, a URL bar with the method, tabs for params, headers and body, and the response
-        below. Requests are stored as one YAML file each, in a folder of their own outside your projects,
-        so the requests of one project can be used from any other.</p>
+        <p>A graphical HTTP client inside the IDE, in the style of Postman or Bruno. Save requests in a
+        tree, send them with one click and read the response next to your code. No account, no cloud:
+        every request is a readable YAML file on your disk.</p>
+
+        <h3>Requests</h3>
+        <ul>
+            <li>A tree of collections, folders and requests, with filter, drag and drop, duplicate and rename.</li>
+            <li>Method and URL bar, with tabs for params, auth, headers, body, docs and settings.</li>
+            <li>Bodies: JSON, XML, text, form-urlencoded, multipart with file uploads, or a whole file.</li>
+            <li>Bearer and Basic auth, suggestions for header names and values.</li>
+            <li>Notes per request in Markdown, and a timeout per request or for all of them.</li>
+        </ul>
+
+        <h3>Environments and variables</h3>
+        <ul>
+            <li>Environments per collection (<i>local</i>, <i>staging</i>, <i>prod</i>…), used as
+            <code>{{name}}</code> anywhere in the request, with completion as you type.</li>
+            <li>Secrets: tick a variable as secret and its value goes to the IDE's password store,
+            never to the files, so the collection can be shared or kept in git.</li>
+            <li>Variables from a <code>.env</code> file (Laravel and others), read live and used as
+            <code>{{env.APP_URL}}</code>. Each environment can link its own file.</li>
+            <li>Dynamic variables: <code>{{$uuid}}</code>, <code>{{$timestamp}}</code>,
+            <code>{{$isoTimestamp}}</code>, <code>{{$randomInt}}</code>.</li>
+        </ul>
+
+        <h3>Responses</h3>
+        <ul>
+            <li>Status, time, size, headers and body, with JSON indented, highlighted and foldable.</li>
+            <li>Find in the body and save it to a file. The response goes beside or below the request.</li>
+            <li>Cookies are kept per collection, so a login carries over to the next requests.</li>
+            <li>History of every sent request with its response. Secret values are not stored in it.</li>
+        </ul>
+
+        <h3>Import and export</h3>
+        <ul>
+            <li>Paste a curl command (also <i>Copy as cURL</i> from the browser) into the URL bar, or
+            import it from the tree.</li>
+            <li>Import Bruno collections (YAML and <code>.bru</code>), Postman collections v2.x with
+            their environments, and <code>.http</code> / <code>.rest</code> files.</li>
+            <li><i>Copy as cURL</i> puts any request on the clipboard, with its variables resolved.</li>
+        </ul>
+
+        <h3>Your files, your projects</h3>
+        <p>Requests live in one folder outside your projects (<code>~/.sendero</code> by default, or any
+        folder you choose), so the requests of one project can be used from any other and nothing is
+        added to your repositories. Put that folder in git to share the collection with your team.</p>
+
+        <p><a href="https://github.com/zangles/sendero">Documentation and source code</a></p>
     ]]></description>
+
+    <change-notes><![CDATA[
+        <p><b>0.13.2</b></p>
+        <ul>
+            <li><i>New Collection…</i> in the tree: a top-level folder with its own environments and cookies,
+            whatever is selected.</li>
+            <li>Fixed a compatibility problem with newer 2026.3 builds.</li>
+        </ul>
+
+        <p><b>First release on the Marketplace.</b></p>
+        <ul>
+            <li>Saved requests in a tree, one YAML file each, in a folder shared by all your projects.</li>
+            <li>Request editor with params, auth (Bearer and Basic), headers, body, docs and settings.</li>
+            <li>JSON, XML, text, form-urlencoded, multipart with file uploads and file bodies.</li>
+            <li>Environments with <code>{{variables}}</code> and completion, secrets in the IDE's
+            password store, and variables from a <code>.env</code> file.</li>
+            <li>Response viewer with search and save, cookies per collection and a history of sent
+            requests.</li>
+            <li>Import from curl, Bruno, Postman and <code>.http</code> files; Copy as cURL.</li>
+        </ul>
+    ]]></change-notes>
 
     <depends>com.intellij.modules.platform</depends>
 

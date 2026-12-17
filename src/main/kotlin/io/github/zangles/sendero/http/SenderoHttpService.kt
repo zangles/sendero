@@ -4,7 +4,6 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.Service
-import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.util.net.ssl.CertificateManager
 import java.io.IOException
@@ -23,7 +22,7 @@ import java.net.http.HttpClient
 class SenderoHttpService : Disposable {
 
     private val files = CookieFiles(PathManager.getSystemDir().resolve("sendero").resolve("cookies.yaml"))
-    private val sslContext by lazy { CertificateManager.getInstance().sslContext }
+    private val sslContext by lazy { ApplicationManager.getApplication().getService(CertificateManager::class.java).sslContext }
     private val loadedJars = lazy { files.read().mapValuesTo(mutableMapOf()) { (_, cookies) -> CookieJar(cookies) } }
     private val jars: MutableMap<String, CookieJar> by loadedJars
     private val clients = mutableMapOf<String, HttpClient>()
@@ -63,6 +62,6 @@ class SenderoHttpService : Disposable {
     }
 
     companion object {
-        fun getInstance(): SenderoHttpService = service()
+        fun getInstance(): SenderoHttpService = ApplicationManager.getApplication().getService(SenderoHttpService::class.java)
     }
 }

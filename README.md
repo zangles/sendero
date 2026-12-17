@@ -15,13 +15,13 @@ Features:
 
 ## Usage
 
-- **Tree** (*Sendero* tool window, left): folders and requests with their method. Toolbar and right-click menu: New Request, New Folder, Duplicate (Ctrl+D), Rename (Shift+F6), Open as YAML, Delete. With nothing selected, New Request uses the current project's folder and New Folder creates a top-level folder. A click opens a request; double-click or Enter also moves the focus to it.
+- **Tree** (*Sendero* tool window, left): folders and requests with their method. Toolbar and right-click menu: New Request, New Folder, New Collection, Duplicate (Ctrl+D), Rename (Shift+F6), Open as YAML, Delete. New Collection always creates a top-level folder, with its own environments and cookies; New Folder creates a subfolder of the selected folder (a top-level one when nothing is selected). With nothing selected, New Request uses the current project's collection. A click opens a request; double-click or Enter also moves the focus to it.
 - **Request editor**: method and URL bar on top; Params, Auth, Headers, Body, Docs and Settings tabs; the response below. **Send** (or Ctrl+Enter) saves and sends the request; while it runs the button cancels it. The response shows the status, time and size, the body (JSON is indented, with highlighting and folding) and the headers. The URL bar and the Params table stay in step. Tables add a row as soon as you type in the empty last row; the checkbox disables a row without deleting it.
 - Changes are saved to the file automatically. The **Text** tab at the bottom of the editor shows the YAML; edits there are loaded back into the form.
 
 ## Request files
 
-Requests live outside your projects, in one folder shared by all of them: `~/.sendero` by default (change it in *Settings → Tools → Sendero*, for example to a synced folder or a git repository of its own). One `*.request.yaml` file per request; subfolders group them. A new request goes to a top-level folder named after the current project, created on first use; the tree shows that folder in bold, and the requests of every other project are one click away.
+Requests live outside your projects, in one folder shared by all of them: `~/.sendero` by default (change it in *Settings → Tools → Sendero*, for example to a synced folder or a git repository of its own). One `*.request.yaml` file per request; subfolders group them. Each top-level folder is a collection, with its own environments and cookies. A new request goes to a collection named after the current project, created on first use; the tree shows it in bold, and the collections of every other project are one click away.
 
 ```yaml
 name: List invoices
@@ -58,7 +58,7 @@ body:
 
 ## Environments
 
-- Each project folder (top-level folder of the collection) can have environments (`local`, `prod`…), each with its variables. Requests inside the folder, subfolders included, use them as `{{name}}` in the URL, params, headers and body. Values may use other variables.
+- Each collection (top-level folder) can have environments (`local`, `prod`…), each with its variables. Requests inside the folder, subfolders included, use them as `{{name}}` in the URL, params, headers and body. Values may use other variables.
 - Choose the active environment in the combo next to the URL; edit them with *Manage Environments…*, the last option of that combo, or *Environments…* in the tree's right-click menu. The choice is remembered per folder in the IDE settings, so switching does not change any file.
 - They are stored as plain text in `environments.yaml` inside the folder. Keep that in mind if the collection is a git repository.
 - Built-in dynamic variables: `{{$uuid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`.
@@ -85,7 +85,7 @@ The Auth tab sends an `Authorization` header: *Bearer Token* (`Bearer <token>`) 
 - **Bruno:** the collection folder, in either format: the YAML one (`opencollection.yml`) or the classic `.bru` one (`bruno.json`).
 - **Postman:** the collection's JSON export (*Export > Collection v2.1*), plus, optionally, environment exports, selected together.
 
-A preview shows what will be created and what cannot be imported before anything is written. The collection becomes a project folder named after it, with its folders, requests and environments. Folder and collection headers are copied into each request, and their auth into the requests that inherit it, since Sendero has no folder settings. Path params (`:id`) are replaced by their value. Postman collection variables become an environment, or fill the variables the imported environments lack.
+A preview shows what will be created and what cannot be imported before anything is written. The collection becomes a Sendero collection (a top-level folder) named after it, with its folders, requests and environments. Folder and collection headers are copied into each request, and their auth into the requests that inherit it, since Sendero has no folder settings. Path params (`:id`) are replaced by their value. Postman collection variables become an environment, or fill the variables the imported environments lack.
 
 Importing again into an existing folder is safe: requests that already exist are kept as they are, and existing environments only get the variables they lack.
 
@@ -97,7 +97,7 @@ The copy button next to the environment combo, or *Copy as cURL* in the tree's r
 
 ## History
 
-The lower part of the Sendero tool window, *History*, lists every sent request, newest first (drag the divider to resize it): time, method, name, status, time taken and environment. Filter it by name, URL, status or environment. Double-click (or Enter) shows the response as it came and the request as it was saved; *Open Request* goes to it in the collection. The request is kept with its `{{variables}}`, so environment values such as tokens are not copied into the history; the final URL is kept resolved.
+The lower part of the Sendero tool window, *History*, lists every sent request, newest first (drag the divider to resize it): time, method, name, status, time taken and environment. Filter it by name, URL, status or environment. Double-click (or Enter) shows the response as it came and the request as it was saved; *Open Request* goes to it in the tree. The request is kept with its `{{variables}}`, so environment values such as tokens are not copied into the history; the final URL is kept resolved.
 
 It is stored in the IDE's system folder, outside the collection, so it never ends up in a shared folder or a git repository. *Settings > Tools > Sendero > History size* sets how many entries are kept (200 by default, 0 turns it off). Bodies over 2 MB are kept cut.
 
@@ -122,7 +122,7 @@ The *Docs* tab keeps notes about the request in Markdown (saved in its YAML as `
 ## Timeout and cookies
 
 - *Settings > Tools > Sendero > Default timeout* says how long to wait for a response (60 seconds by default, 0 for no limit). A request can set its own in its *Settings* tab; `--max-time` in an imported or copied curl maps to it.
-- Cookies the servers set are sent back on the next requests of the same project folder, redirects included, as a browser does: log in once and the session follows. They are kept on this machine, in the IDE's system folder, never in the collection. See or delete them with *Cookies…* in the tree's context menu, or *Manage Cookies…* in a request's *Settings* tab.
+- Cookies the servers set are sent back on the next requests of the same collection, redirects included, as a browser does: log in once and the session follows. They are kept on this machine, in the IDE's system folder, never in the requests folder. See or delete them with *Cookies…* in the tree's context menu, or *Manage Cookies…* in a request's *Settings* tab.
 
 ## Import .http files
 

@@ -1,4 +1,6 @@
+import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import org.jetbrains.intellij.platform.gradle.models.ProductRelease
 import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 
 plugins {
@@ -7,7 +9,7 @@ plugins {
 }
 
 group = "io.github.zangles.sendero"
-version = "0.13.0"
+version = "0.13.2"
 
 repositories {
     mavenCentral()
@@ -57,9 +59,18 @@ intellijPlatform {
     buildSearchableOptions = false
     pluginVerification {
         ides {
-            // Verify against the local IDE when there is one, so no extra download is needed.
+            // -PverifyReleases: every released PhpStorm and IntelliJ IDEA since sinceBuild (downloads them).
+            // Otherwise the local IDE when there is one, so no extra download is needed.
             val platformPath = providers.gradleProperty("platformPath").orNull
-            if (platformPath != null) local(file(platformPath)) else recommended()
+            when {
+                providers.gradleProperty("verifyReleases").isPresent -> select {
+                    types = listOf(IntelliJPlatformType.PhpStorm, IntelliJPlatformType.IntellijIdea)
+                    channels = listOf(ProductRelease.Channel.RELEASE)
+                    sinceBuild = "263"
+                }
+                platformPath != null -> local(file(platformPath))
+                else -> recommended()
+            }
         }
     }
     pluginConfiguration {

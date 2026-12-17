@@ -4,7 +4,6 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.Service
-import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VfsUtilCore
@@ -162,6 +161,6 @@ class EnvironmentStore {
         @Topic.AppLevel
         val TOPIC: Topic<Listener> = Topic.create("Sendero environments changed", Listener::class.java)
 
-        fun getInstance(): EnvironmentStore = service()
+        fun getInstance(): EnvironmentStore = ApplicationManager.getApplication().getService(EnvironmentStore::class.java)
     }
 }

@@ -3,7 +3,6 @@ package io.github.zangles.sendero.history
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.Service
-import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
@@ -111,7 +110,7 @@ class HistoryStore {
         @Topic.AppLevel
         val TOPIC: Topic<Listener> = Topic.create("Sendero history changed", Listener::class.java)
 
-        fun getInstance(): HistoryStore = service()
+        fun getInstance(): HistoryStore = ApplicationManager.getApplication().getService(HistoryStore::class.java)
 
         /**
          * The `.env` values to hide in the history, as `env.NAME` -> value: the ones the request uses

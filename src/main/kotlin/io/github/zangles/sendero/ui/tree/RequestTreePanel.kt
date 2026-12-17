@@ -165,6 +165,7 @@ private class RequestTreePanel(
         val toolbarActions = DefaultActionGroup(
             NewRequestAction(),
             NewFolderAction(),
+            NewCollectionAction(),
             importGroup(),
             Separator.getInstance(),
             CommonActionsManager.getInstance().createExpandAllAction(expander, tree),
@@ -176,6 +177,7 @@ private class RequestTreePanel(
         val popupActions = DefaultActionGroup(
             NewRequestAction(),
             NewFolderAction(),
+            NewCollectionAction(),
             importGroup(),
             Separator.getInstance(),
             duplicate,
@@ -495,6 +497,22 @@ private class RequestTreePanel(
         select(folder.url)
     }
 
+    /** A folder at the top level, whatever is selected: it has its own environments and cookies. */
+    private fun newCollection() {
+        val name = Messages.showInputDialog(
+            project,
+            SenderoBundle.message("tree.dialog.newCollection.message"),
+            SenderoBundle.message("tree.dialog.newCollection.title"),
+            null,
+            SenderoBundle.message("tree.dialog.newCollection.default"),
+            null,
+        )?.takeIf { it.isNotBlank() } ?: return
+        val root = guarded { store.getOrCreateRoot() } ?: return
+        val collection = guarded { store.createFolder(root, name) } ?: return
+        rebuild()
+        select(collection.url)
+    }
+
     private fun duplicate(node: RequestNode) {
         val parent = node.file.parent ?: return
         val file = guarded {
@@ -542,7 +560,8 @@ private class RequestTreePanel(
     private fun openYaml(file: VirtualFile) {
         if (!file.isValid) return
         // Open (or reuse) the file, then switch to its plain text tab.
-        val manager = FileEditorManager.getInstance(project)
+        // getInstance() is a Kotlin companion that changed between 2026.3 builds: ask for the service.
+        val manager = project.getService(FileEditorManager::class.java)
         OpenFileDescriptor(project, file).navigate(true)
         manager.setSelectedEditor(file, TEXT_EDITOR_PROVIDER_ID)
     }
@@ -588,6 +607,10 @@ private class RequestTreePanel(
 
     private inner class NewFolderAction : TreeAction(SenderoBundle.message("tree.action.newFolder"), AllIcons.Actions.NewFolder) {
         override fun actionPerformed(e: AnActionEvent) = newFolder()
+    }
+
+    private inner class NewCollectionAction : TreeAction(SenderoBundle.message("tree.action.newCollection"), AllIcons.Nodes.ModuleGroup) {
+        override fun actionPerformed(e: AnActionEvent) = newCollection()
     }
 
     private inner class CopyCurlAction : TreeAction(SenderoBundle.message("tree.action.copyCurl"), null) {
