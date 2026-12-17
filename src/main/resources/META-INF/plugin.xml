@@ -54,6 +54,12 @@
     ]]></description>
 
     <change-notes><![CDATA[
+        <p><b>0.13.3</b></p>
+        <ul>
+            <li>A click anywhere on a request's row in the tree opens it, not only a click on its name.</li>
+            <li>The divider between the request and the response can be dragged freely when they are side by side.</li>
+        </ul>
+
         <p><b>0.13.2</b></p>
         <ul>
             <li><i>New Collection…</i> in the tree: a top-level folder with its own environments and cookies,

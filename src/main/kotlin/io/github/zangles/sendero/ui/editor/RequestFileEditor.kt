@@ -156,7 +156,9 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
     }
 
     private val responsePanel = ResponsePanel(project)
-    private val splitter = OnePixelSplitter(true, 0.55f)
+    // The request side is at least as wide as its row of tabs: honoring minimum sizes would leave the
+    // divider almost nowhere to go side by side. Neither side goes below 15% instead.
+    private val splitter = OnePixelSplitter(true, 0.55f, 0.15f, 0.85f).apply { setHonorComponentsMinimumSize(false) }
     private var updatingLayout = false
 
     /**
@@ -460,7 +462,7 @@ class RequestFileEditor(private val project: Project, private val file: VirtualF
     private fun proportionKey(vertical: Boolean) = if (vertical) "Sendero.RequestResponse.Proportion" else "Sendero.RequestResponse.Proportion.SideBySide"
 
     private fun savedProportion(vertical: Boolean): Float =
-        PropertiesComponent.getInstance().getValue(proportionKey(vertical))?.toFloatOrNull()?.takeIf { it in 0.1f..0.9f }
+        PropertiesComponent.getInstance().getValue(proportionKey(vertical))?.toFloatOrNull()?.takeIf { it in 0.15f..0.85f }
             ?: if (vertical) 0.55f else 0.5f
 
     // ---- environments

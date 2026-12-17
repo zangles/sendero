@@ -8,6 +8,7 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.EditorTextField
+import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
@@ -468,6 +469,20 @@ class RequestFileEditorTest : BasePlatformTestCase() {
             urlField.text = "http://x"
             editor.deselectNotify()
             assertEquals("name: [unclosed", document.text)
+        } finally {
+            Disposer.dispose(editor)
+        }
+    }
+
+    fun testTheDividerIsNotHeldBackByTheTabsWidth() {
+        val file = store.createRequest(store.getOrCreateRoot(), "Ping")
+        val editor = RequestFileEditorProvider().createEditor(project, file) as RequestFileEditor
+        try {
+            val splitter = UIUtil.uiTraverser(editor.component).filter(OnePixelSplitter::class.java).first()!!
+            // The row of tabs makes the request side over 600 px wide at least: side by side, honoring
+            // that left the divider (almost) nowhere to go.
+            assertTrue(splitter.firstComponent.minimumSize.width > 300)
+            assertFalse(splitter.isHonorMinimumSize)
         } finally {
             Disposer.dispose(editor)
         }

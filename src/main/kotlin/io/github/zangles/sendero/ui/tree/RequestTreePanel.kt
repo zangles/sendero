@@ -116,7 +116,7 @@ private data class RequestNode(
  * The collection tree: the global request folder (the same in every project). The current
  * project's top-level folder is shown in bold and expanded when the tree first opens.
  */
-private class RequestTreePanel(
+internal class RequestTreePanel(
     private val project: Project,
     parentDisposable: Disposable,
 ) : SimpleToolWindowPanel(true, true) {
@@ -147,11 +147,20 @@ private class RequestTreePanel(
         TreeSpeedSearch.installOn(tree, true) { path -> (TreeUtil.getLastUserObject(path) as? CollectionNode)?.label() ?: "" }
 
         // A click opens the request (focus stays in the tree); double-click or Enter moves focus to it.
+        // Anywhere on the row counts, not only on its text, as the selection does. Press and release
+        // on the same row rather than mouseClicked, which a move of a pixel or two (drag and drop) cancels.
         tree.addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) {
-                if (!SwingUtilities.isLeftMouseButton(e)) return
-                val path = tree.getPathForLocation(e.x, e.y) ?: return
-                val node = TreeUtil.getLastUserObject(path) as? RequestNode ?: return
+            private var pressedRow = -1
+
+            override fun mousePressed(e: MouseEvent) {
+                pressedRow = if (SwingUtilities.isLeftMouseButton(e)) rowAt(e.y) else -1
+            }
+
+            override fun mouseReleased(e: MouseEvent) {
+                val row = pressedRow
+                pressedRow = -1
+                if (row < 0 || !SwingUtilities.isLeftMouseButton(e) || rowAt(e.y) != row) return
+                val node = TreeUtil.getLastUserObject(tree.getPathForRow(row)) as? RequestNode ?: return
                 withWriteIntent { open(node.file, focus = e.clickCount >= 2) }
             }
         })
@@ -401,6 +410,13 @@ private class RequestTreePanel(
     }
 
     private fun selectedNode(): CollectionNode? = TreeUtil.getLastUserObject(tree.selectionPath) as? CollectionNode
+
+    /** The row at height [y], wherever it is clicked across the row; -1 below the last row. */
+    private fun rowAt(y: Int): Int {
+        val row = tree.getClosestRowForLocation(0, y)
+        val bounds = tree.getRowBounds(row) ?: return -1
+        return if (y >= bounds.y && y < bounds.y + bounds.height) row else -1
+    }
 
     // ---- operations
 
